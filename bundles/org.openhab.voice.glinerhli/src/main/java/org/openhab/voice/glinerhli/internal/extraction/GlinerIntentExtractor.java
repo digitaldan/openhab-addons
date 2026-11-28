@@ -36,9 +36,6 @@ import org.openhab.voice.glinerhli.internal.language.LanguageRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OnnxValue;
@@ -62,12 +59,6 @@ public class GlinerIntentExtractor implements IntentExtractor {
     private static final int MAX_SEQUENCE_LENGTH = 512;
     private static final int MIN_WORDS = 2;
     private static final int MAX_OPTION_VALUE_WORDS = 2;
-    // TODO: Should these move into the Intent enum?
-    private static final Map<Intent, Intent> OPPOSITES = Map.of(Intent.TURN_ON, Intent.TURN_OFF, Intent.TURN_OFF,
-            Intent.TURN_ON, Intent.OPEN, Intent.CLOSE, Intent.CLOSE, Intent.OPEN, Intent.INCREASE, Intent.DECREASE,
-            Intent.DECREASE, Intent.INCREASE, Intent.PLAY, Intent.PAUSE, Intent.PAUSE, Intent.PLAY, Intent.NEXT,
-            Intent.PREVIOUS, Intent.PREVIOUS, Intent.NEXT);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private static final String INPUT_IDS = "input_ids";
     private static final String ATTENTION_MASK = "attention_mask";
@@ -78,8 +69,15 @@ public class GlinerIntentExtractor implements IntentExtractor {
     private static final Pattern NUMERIC_VALUE_PATTERN = Pattern.compile(
             "(-?\\d+(?:[.,]\\d+)?(?:\\s*(?:%|°\\s*[CF]|[CcFf]|prozent|percent|grad))?)", Pattern.CASE_INSENSITIVE);
 
-    // TODO: Add Javadoc for these records
-
+    /**
+     * Token IDs of the GLiNER 2 special tokens structuring the prompt.
+     *
+     * @param sepStruct {@code [SEP_STRUCT]}, separating the task schemas
+     * @param sepText {@code [SEP_TEXT]}, separating the schemas from the text
+     * @param promptStart {@code [P]}, preceding the task name
+     * @param classificationLabel {@code [L]}, preceding each label of a classification task
+     * @param entityLabel {@code [E]}, preceding each label of an entity task
+     */
     record SpecialTokens(long sepStruct, long sepText, long promptStart, long classificationLabel, long entityLabel) {
     }
 
@@ -89,14 +87,32 @@ public class GlinerIntentExtractor implements IntentExtractor {
     record Schema(String task, long marker, List<String> labels) {
     }
 
+    /**
+     * A whitespace-separated word of the utterance.
+     *
+     * @param startChar index of the first character in the utterance
+     * @param endChar index after the last character in the utterance
+     * @param lowerText the word in lower case
+     */
     record WordSpan(int startChar, int endChar, String lowerText) {
     }
 
+    /**
+     * An entity span proposed by the boundary head.
+     *
+     * @param startWord index of the first word of the span
+     * @param endWord index after the last word of the span
+     * @param score sigmoid probability of the span being an entity of the label
+     */
     record CandidateSpan(int startWord, int endWord, float score) {
     }
 
     /**
+     * The tokenized GLiNER 2 prompt.
+     *
+     * @param inputIds token IDs of the whole prompt
      * @param markerPositions positions of the label markers, per schema
+     * @param wordPositions positions of the first sub-token of each text word
      */
     record EncodedPrompt(long[] inputIds, List<int[]> markerPositions, int[] wordPositions) {
     }
@@ -126,20 +142,14 @@ public class GlinerIntentExtractor implements IntentExtractor {
     public GlinerIntentExtractor(Path modelDir, String variant, GlinerMode mode) throws IOException, OrtException {
         this.dualHeadMode = mode == GlinerMode.GLINER2_DUAL_HEAD;
 
-        // TODO: Add DTOs for JSON deserialization
-
         Path configPath = modelDir.resolve("gliner2_config.json");
-        JsonNode root = OBJECT_MAPPER.readTree(configPath.toFile());
-        this.specialTokens = parseSpecialTokens(root.path("special_tokens"));
+        Gliner2Config config = Gliner2Config.read(configPath);
+        this.specialTokens = parseSpecialTokens(config);
 
-        JsonNode variantNode = root.path("onnx_files").path(variant);
-        if (!variantNode.isObject()) {
-            throw new IOException("Variant '" + variant + "' not found in " + configPath);
-        }
-        Path encoderPath = resolveSafeModelPath(modelDir, variantNode.path("encoder").asText(""));
-        Path boundaryPath = resolveSafeModelPath(modelDir, variantNode.path("boundary").asText(""));
-        Path classifierPath = dualHeadMode ? resolveSafeModelPath(modelDir, variantNode.path("classifier").asText(""))
-                : null;
+        Gliner2Config.OnnxFiles onnxFiles = config.variant(variant, configPath);
+        Path encoderPath = resolveSafeModelPath(modelDir, onnxFiles.encoder());
+        Path boundaryPath = resolveSafeModelPath(modelDir, onnxFiles.boundary());
+        Path classifierPath = dualHeadMode ? resolveSafeModelPath(modelDir, onnxFiles.classifier()) : null;
 
         ClassLoader previousTccl = Thread.currentThread().getContextClassLoader();
         Thread.currentThread().setContextClassLoader(GlinerIntentExtractor.class.getClassLoader());
@@ -242,10 +252,9 @@ public class GlinerIntentExtractor implements IntentExtractor {
                 }
             }
             if (value == null) {
-                // TODO: Avoid German in comments
                 // Recover a value the entity extractor missed: a color name, or a short option label after a set verb
-                // ("stell den Eingang auf TV"); longer tails are rather a location ("schalte das Licht auf der
-                // Terrasse ein")
+                // ("set the input to TV"); longer tails are rather a location, as in German the preposition of a
+                // target value also introduces locations
                 String target = LanguageRegistry.forLocale(locale).extractAbsoluteTargetValue(text);
                 if (target != null && (LanguageRegistry.forLocale(locale).parseColor(target) != null
                         || (isShortOptionValue(locale, target)
@@ -274,7 +283,7 @@ public class GlinerIntentExtractor implements IntentExtractor {
             }
         }
 
-        // Conversely, questions such as "what is the electricity tariff" or "wie laut ist der Lautsprecher" are
+        // Conversely, questions such as "what is the electricity tariff" or "how loud is the speaker" are
         // sometimes labeled as commands or classified with low confidence, but asking for information is a state query
         if (LanguageRegistry.forLocale(locale).asksForState(text)) {
             intent = Intent.QUERY_STATE;
@@ -552,13 +561,14 @@ public class GlinerIntentExtractor implements IntentExtractor {
         return (float) (1.0 / (1.0 + Math.exp(-logit)));
     }
 
-    static SpecialTokens parseSpecialTokens(JsonNode node) {
-        return new SpecialTokens(node.path("[SEP_STRUCT]").asLong(250102L), node.path("[SEP_TEXT]").asLong(250103L),
-                node.path("[P]").asLong(250104L), node.path("[L]").asLong(250108L), node.path("[E]").asLong(250106L));
+    static SpecialTokens parseSpecialTokens(Gliner2Config config) {
+        return new SpecialTokens(config.specialToken("[SEP_STRUCT]", 250102L),
+                config.specialToken("[SEP_TEXT]", 250103L), config.specialToken("[P]", 250104L),
+                config.specialToken("[L]", 250108L), config.specialToken("[E]", 250106L));
     }
 
-    private static Path resolveSafeModelPath(Path modelDir, String relPath) throws IOException {
-        String trimmed = relPath.trim().replace('\\', '/');
+    private static Path resolveSafeModelPath(Path modelDir, @Nullable String relPath) throws IOException {
+        String trimmed = relPath == null ? "" : relPath.trim().replace('\\', '/');
         if (trimmed.isEmpty() || trimmed.startsWith("/") || trimmed.contains("..")) {
             throw new IOException("Invalid GLiNER model path: " + relPath);
         }
@@ -580,17 +590,16 @@ public class GlinerIntentExtractor implements IntentExtractor {
         return options;
     }
 
-    // TODO: We don't want German in our Javadoc
     /**
      * Returns {@code true} if an explicit action keyword of the utterance contradicts the classified intent: the
-     * classifier sometimes picks the opposite action (e.g. "on" for "schalte das Licht aus") or another action for an
-     * explicit on/off request (e.g. "close" for "schalte das Schloss ein", "increase" for "schalte alle Lichter aus").
+     * classifier sometimes picks the opposite action (e.g. "on" for "switch the light off") or another action for an
+     * explicit on/off request (e.g. "close" for "switch the lock on", "increase" for "switch all lights off").
      * The keyword resolver only yields on/off when no other action keyword is present; set value requests are exempt,
-     * as "on"/"an" may also be a preposition there.
+     * as the on keyword may also be a preposition there (e.g. "on" in English, "an" in German).
      */
     static boolean contradictsKeyword(Intent classified, Intent keyword) {
         boolean onOffKeyword = keyword == Intent.TURN_ON || keyword == Intent.TURN_OFF;
-        return OPPOSITES.get(classified) == keyword || (onOffKeyword && classified != keyword
+        return classified.opposite() == keyword || (onOffKeyword && classified != keyword
                 && classified != Intent.SET_VALUE && classified != Intent.QUERY_STATE);
     }
 

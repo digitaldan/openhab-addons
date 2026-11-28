@@ -19,13 +19,13 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+
+import javax.measure.Unit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -33,7 +33,9 @@ import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.ItemRegistryChangeListener;
+import org.openhab.core.items.ItemUtil;
 import org.openhab.core.library.CoreItemFactory;
+import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.IncreaseDecreaseType;
@@ -44,6 +46,7 @@ import org.openhab.core.library.types.PlayPauseType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.types.StopMoveType;
 import org.openhab.core.library.types.UpDownType;
+import org.openhab.core.library.unit.Units;
 import org.openhab.core.semantics.Equipment;
 import org.openhab.core.semantics.Location;
 import org.openhab.core.semantics.SemanticTagRegistry;
@@ -57,6 +60,7 @@ import org.openhab.voice.glinerhli.internal.Intent;
 import org.openhab.voice.glinerhli.internal.ParsedUtterance;
 import org.openhab.voice.glinerhli.internal.language.LanguageRegistry;
 import org.openhab.voice.glinerhli.internal.language.LanguageSupport;
+import org.openhab.voice.glinerhli.internal.mapping.CommandMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,10 +77,7 @@ import org.slf4j.LoggerFactory;
 public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     private static final int MAX_GROUP_DEPTH = 3;
-    private static final List<String> TARGET_FIELD_PREFIXES = List.of("Equipment: ", "Point: ", "Type: ",
-            "Semantic Tags: ");
     private static final float ALL_SCOPE_SIMILARITY_MARGIN = 0.05f;
-    private static final Pattern TEMPERATURE_UNIT_PATTERN = Pattern.compile("°\\s*[CF]\\b");
 
     private final Logger logger = LoggerFactory.getLogger(SemanticItemIndex.class);
     private final ItemRegistry itemRegistry;
@@ -92,6 +93,8 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * before the native embedder session is closed.
      */
     private final ReentrantReadWriteLock embedderLock = new ReentrantReadWriteLock();
+    private final Runnable accessChangeListener = this::onItemAccessChanged;
+    private final AtomicBoolean accessReconciliationPending = new AtomicBoolean();
 
     /**
      * @param groundingTokens target tokens excluding location tokens, i.e. the words that name what the item is
@@ -116,6 +119,15 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
+     * Starts tracking item registry and item access changes and builds the index.
+     */
+    public void activate() {
+        itemRegistry.addRegistryChangeListener(this);
+        itemPermissionResolver.addItemAccessChangeListener(accessChangeListener);
+        rebuildIndex();
+    }
+
+    /**
      * Performs an initial full rebuild of the index from all currently registered openHAB Items.
      */
     public void rebuildIndex() {
@@ -132,12 +144,13 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
-     * Marks this index inactive so pending async listener callbacks stop mutating or invoking the embedder, and waits
-     * for
-     * embeddings in progress, after which the embedder may be closed.
+     * Stops tracking changes and marks this index inactive so pending async listener callbacks stop mutating or
+     * invoking the embedder, and waits for embeddings in progress, after which the embedder may be closed.
      */
     public void deactivate() {
         active = false;
+        itemRegistry.removeRegistryChangeListener(this);
+        itemPermissionResolver.removeItemAccessChangeListener(accessChangeListener);
         embedderLock.writeLock().lock();
         embedderLock.writeLock().unlock();
         index.clear();
@@ -159,6 +172,11 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      */
     public static String serializeItem(Item item, ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
             @Nullable Locale locale) {
+        return describeItem(item, itemRegistry, semanticTagRegistry, locale).text();
+    }
+
+    private static ItemDocument describeItem(Item item, ItemRegistry itemRegistry,
+            SemanticTagRegistry semanticTagRegistry, @Nullable Locale locale) {
         LinkedHashSet<String> locations = new LinkedHashSet<>();
         LinkedHashSet<String> equipment = new LinkedHashSet<>();
         Set<String> visited = new HashSet<>();
@@ -166,22 +184,56 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
         traverseParentGroups(itemRegistry, semanticTagRegistry, item.getGroupNames(), 1, locations, equipment, visited);
 
-        String locationStr = locations.isEmpty() ? "General" : String.join(", ", locations);
-        String equipmentStr = equipment.isEmpty() ? "Standalone" : String.join(", ", equipment);
         String label = item.getLabel();
-        String pointStr = (label != null && !label.isBlank()) ? label.trim() : item.getName();
-        String tagsStr = item.getTags().stream().sorted().collect(Collectors.joining(", "));
+        String point = (label != null && !label.isBlank()) ? label.trim() : item.getName();
+        List<String> tags = item.getTags().stream().sorted().toList();
+        return new ItemDocument(item.getName(), List.copyOf(locations), List.copyOf(equipment), point, item.getType(),
+                tags, List.copyOf(collectDescriptionOptions(item, locale)));
+    }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("Location: ").append(locationStr).append(" | Equipment: ").append(equipmentStr).append(" | Point: ")
-                .append(pointStr).append(" | Type: ").append(item.getType()).append(" | Semantic Tags: ")
-                .append(tagsStr);
+    /**
+     * The semantic description of an item, from which both the embedded document text and the tokens for lexical
+     * matching are derived.
+     *
+     * @param locations labels of the parent Location groups, nearest first
+     * @param equipment labels of the parent Equipment groups, nearest first
+     * @param point the item label, or the item name if it has no label
+     * @param options state and command option labels
+     */
+    private record ItemDocument(String itemName, List<String> locations, List<String> equipment, String point,
+            String type, List<String> tags, List<String> options) {
 
-        Set<String> optionLabels = collectDescriptionOptions(item, locale);
-        if (!optionLabels.isEmpty()) {
-            sb.append(" | Options: ").append(String.join(", ", optionLabels));
+        String text() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Location: ").append(locations.isEmpty() ? "General" : String.join(", ", locations))
+                    .append(" | Equipment: ").append(equipment.isEmpty() ? "Standalone" : String.join(", ", equipment))
+                    .append(" | Point: ").append(point).append(" | Type: ").append(type).append(" | Semantic Tags: ")
+                    .append(String.join(", ", tags));
+            if (!options.isEmpty()) {
+                sb.append(" | Options: ").append(String.join(", ", options));
+            }
+            return sb.toString();
         }
-        return sb.toString();
+
+        Set<String> locationTokens() {
+            Set<String> tokens = new HashSet<>();
+            locations.forEach(location -> tokenizeInto(null, location, tokens));
+            return Set.copyOf(tokens);
+        }
+
+        /**
+         * Collects the words naming what the item is: its name, equipment, point label, type, and semantic tags.
+         * Option labels are values, not names, and are left out.
+         */
+        Set<String> targetTokens() {
+            Set<String> tokens = new HashSet<>();
+            tokenizeInto(null, itemName, tokens);
+            equipment.forEach(name -> tokenizeInto(null, name, tokens));
+            tokenizeInto(null, point, tokens);
+            tokenizeInto(null, type, tokens);
+            tags.forEach(tag -> tokenizeInto(null, tag, tokens));
+            return Set.copyOf(tokens);
+        }
     }
 
     private static void traverseParentGroups(ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
@@ -296,9 +348,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         String rawValue = parsed.value();
         boolean isColorValue = rawValue != null && !rawValue.isBlank()
                 && LanguageRegistry.forLocale(locale).parseColor(rawValue) != null;
-        String normalizedValue = rawValue != null && intent == Intent.SET_VALUE
-                ? LanguageRegistry.forLocale(locale).normalizeValue(rawValue)
-                : "";
+        QuantityType<?> valueQuantity = rawValue != null && intent == Intent.SET_VALUE
+                ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
+                : null;
 
         List<Candidate> candidates = new ArrayList<>();
         for (IndexedItem indexed : index.values()) {
@@ -311,8 +363,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 continue;
             }
             if (!isAccessible(item) || !isIntentCompatible(intent, item) || targetEvidence == 0.0f
-                    || (isColorValue && intent == Intent.SET_VALUE && !CoreItemFactory.COLOR.equals(baseItemType(item)))
-                    || !isValueUnitCompatible(normalizedValue, item)) {
+                    || (isColorValue && intent == Intent.SET_VALUE
+                            && !CoreItemFactory.COLOR.equals(ItemUtil.getMainItemType(item.getType())))
+                    || !isValueUnitCompatible(valueQuantity, item)) {
                 continue;
             }
             float score = dotProduct(queryVector, indexed.embedding());
@@ -330,7 +383,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (!utteranceTieTokens.isEmpty()) {
                 score += 0.06f * overlapRatio(utteranceTieTokens, indexed.targetTokens());
             }
-            if (isColorValue && CoreItemFactory.COLOR.equals(baseItemType(item))) {
+            if (isColorValue && CoreItemFactory.COLOR.equals(ItemUtil.getMainItemType(item.getType()))) {
                 score += 0.06f;
             }
             if (parsed.isAllScope() && item instanceof GroupItem groupItem && groupItem.getFunction() != null
@@ -432,7 +485,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
          * Scores 1 for an exact hit, otherwise up to 0.5 by the fraction of an alternative's words found, so that
          * "living room" prefers "Living Room" over another "... Room". Alternatives are interchangeable,
          * so only the best one counts unless {@code combineAlternatives} is set: a location matching several
-         * alternatives (e.g. "Keller" as both "cellar" and "basement") is more specific.
+         * alternatives (e.g. a word translated as both "cellar" and "basement") is more specific.
          */
         float match(Set<String> itemTokens, boolean combineAlternatives) {
             if (hitsExactly(itemTokens)) {
@@ -576,7 +629,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         if (intent != Intent.QUERY_STATE && isReadOnlySensor(effective)) {
             return false;
         }
-        String baseType = baseItemType(effective);
+        String baseType = ItemUtil.getMainItemType(effective.getType());
 
         return switch (intent) {
             case TURN_ON, TURN_OFF ->
@@ -614,26 +667,23 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         };
     }
 
-    // TODO: Use openHAB Core UoM?? Also, are there better ways of getting the Item's dimension??
     /**
-     * Rejects items whose dimension cannot take the spoken unit, e.g. a percentage for a {@code Number:Temperature}.
+     * Rejects items that cannot take the unit of the spoken value, e.g. a percentage for a {@code Number:Temperature}
+     * or a temperature for a {@code Dimmer}. Plain {@code Number} items take any unit.
+     *
+     * @param value spoken value with its unit, or {@code null} if it has none
      */
-    private static boolean isValueUnitCompatible(String normalizedValue, Item item) {
+    static boolean isValueUnitCompatible(@Nullable QuantityType<?> value, Item item) {
         Item effective = resolveEffectiveItem(item);
-        if (normalizedValue.isEmpty() || effective == null) {
+        if (value == null || effective == null) {
             return true;
         }
-        String type = effective.getType();
-        String dimension = type.startsWith(CoreItemFactory.NUMBER + ":")
-                ? type.substring(CoreItemFactory.NUMBER.length() + 1)
-                : null;
-        if (normalizedValue.endsWith("%")) {
-            return dimension == null || "Dimensionless".equals(dimension);
+        Unit<?> valueUnit = value.getUnit();
+        if (effective instanceof NumberItem numberItem && numberItem.getDimension() != null) {
+            Unit<?> itemUnit = numberItem.getUnit();
+            return itemUnit == null || valueUnit.isCompatible(itemUnit) || valueUnit.inverse().isCompatible(itemUnit);
         }
-        if (TEMPERATURE_UNIT_PATTERN.matcher(normalizedValue).find()) {
-            return CoreItemFactory.NUMBER.equals(type) || "Temperature".equals(dimension);
-        }
-        return true;
+        return CoreItemFactory.NUMBER.equals(effective.getType()) || valueUnit.isCompatible(Units.ONE);
     }
 
     /**
@@ -654,8 +704,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         return stateDescription != null && stateDescription.isReadOnly();
     }
 
+    /**
+     * Items without a label are usually technical items that users do not address by voice. Inaccessible items are
+     * not indexed; {@link #reconcileAccess()} keeps the index in sync with permission changes, and {@link #search}
+     * checks access again, as it may change before the index is updated.
+     */
     private boolean isIndexable(Item item) {
-        // Items without a label are usually technical items that users do not address by voice
         String label = item.getLabel();
         if (label == null || label.isBlank() || !isAccessible(item) || CoreItemFactory.IMAGE.equals(item.getType())) {
             return false;
@@ -675,9 +729,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         indexInto(index, item);
     }
 
-    // TODO: How does this ensure that non-accesible Items are not indexed?
+    /**
+     * Indexes the item, or removes it from the index if it is not indexable (anymore), e.g. because it has become
+     * inaccessible.
+     */
     private void indexInto(ConcurrentHashMap<String, IndexedItem> target, Item item) {
         if (!active) {
+            return;
+        }
+        String label = item.getLabel();
+        if (label == null || label.isBlank()) {
+            logger.debug("Not indexing item '{}' as it has no label", item.getName());
+            target.remove(item.getName());
             return;
         }
         // Asynchronous reindexing may complete after the item was removed
@@ -690,12 +753,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (!active) {
                 return;
             }
-            String docText = serializeItem(item, itemRegistry, semanticTagRegistry, indexLocale);
-            // TODO: This will throw NPE, change this to early return with DEBUG log
-            String title = Objects.requireNonNull(item.getLabel()).trim();
+            ItemDocument document = describeItem(item, itemRegistry, semanticTagRegistry, indexLocale);
+            String docText = document.text();
+            String title = label.trim();
             float[] embedding = embedder.embedDocument(title, docText);
-            Set<String> locationTokens = extractLocationTokens(docText);
-            Set<String> targetTokens = extractTargetTokens(item.getName(), docText);
+            Set<String> locationTokens = document.locationTokens();
+            Set<String> targetTokens = document.targetTokens();
             Set<String> groundingTokens = new HashSet<>(targetTokens);
             groundingTokens.removeAll(locationTokens);
             Set<String> labelTokens = new HashSet<>();
@@ -712,15 +775,71 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
     }
 
-    private void reindexMembersIfSemanticGroup(Item item) {
-        if (item instanceof GroupItem groupItem && (isLocationItem(groupItem, semanticTagRegistry)
-                || isEquipmentItem(groupItem, semanticTagRegistry))) {
-            for (Item member : groupItem.getAllMembers()) {
-                if (!active) {
-                    return;
-                }
-                indexSingleItem(member);
+    private boolean isSemanticGroup(Item item) {
+        return item instanceof GroupItem
+                && (isLocationItem(item, semanticTagRegistry) || isEquipmentItem(item, semanticTagRegistry));
+    }
+
+    /**
+     * Reindexes the indexed items whose documents name the given group as Location or Equipment. The items are found
+     * by their group names, as the item registry removes all members from a group before notifying its removal or
+     * update.
+     */
+    private void reindexItemsBelow(String groupName) {
+        for (String itemName : List.copyOf(index.keySet())) {
+            if (!active) {
+                return;
             }
+            Item item = itemRegistry.get(itemName);
+            if (item == null) {
+                index.remove(itemName);
+            } else if (isBelowGroup(item, groupName)) {
+                indexSingleItem(item);
+            }
+        }
+    }
+
+    private boolean isBelowGroup(Item item, String groupName) {
+        Set<String> visited = new HashSet<>();
+        List<String> layer = item.getGroupNames();
+        for (int depth = 1; depth <= MAX_GROUP_DEPTH && !layer.isEmpty(); depth++) {
+            List<String> nextLayer = new ArrayList<>();
+            for (String name : layer) {
+                if (name.equals(groupName)) {
+                    return true;
+                }
+                Item group = itemRegistry.get(name);
+                if (visited.add(name) && group != null) {
+                    nextLayer.addAll(group.getGroupNames());
+                }
+            }
+            layer = nextLayer;
+        }
+        return false;
+    }
+
+    /**
+     * Indexes items that have become accessible and removes items that have become inaccessible, without
+     * re-embedding the unchanged items.
+     */
+    private void reconcileAccess() {
+        for (Item item : itemRegistry.getAll()) {
+            if (!active) {
+                return;
+            }
+            if (index.containsKey(item.getName()) != isIndexable(item)) {
+                indexSingleItem(item);
+            }
+        }
+    }
+
+    private void onItemAccessChanged() {
+        // The resolver notifies about every item registry change, so coalesce the notifications of a burst
+        if (accessReconciliationPending.compareAndSet(false, true)) {
+            dispatchAsync(() -> {
+                accessReconciliationPending.set(false);
+                reconcileAccess();
+            });
         }
     }
 
@@ -744,16 +863,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     public void added(Item element) {
         dispatchAsync(() -> {
             indexSingleItem(element);
-            reindexMembersIfSemanticGroup(element);
+            if (isSemanticGroup(element)) {
+                reindexItemsBelow(element.getName());
+            }
         });
     }
 
     @Override
     public void removed(Item element) {
         index.remove(element.getName());
-        if (element instanceof GroupItem) {
-            // TODO: Does this remove members from index??
-            dispatchAsync(() -> reindexMembersIfSemanticGroup(element));
+        if (isSemanticGroup(element)) {
+            // The members stay indexed, but their documents must no longer name the removed group
+            dispatchAsync(() -> reindexItemsBelow(element.getName()));
         }
     }
 
@@ -761,7 +882,10 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     public void updated(Item oldElement, Item element) {
         dispatchAsync(() -> {
             indexSingleItem(element);
-            reindexMembersIfSemanticGroup(element);
+            // A group that is no longer semantic must be removed from its members' documents as well
+            if (isSemanticGroup(oldElement) || isSemanticGroup(element)) {
+                reindexItemsBelow(element.getName());
+            }
         });
     }
 
@@ -775,13 +899,6 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             return groupItem.getBaseItem();
         }
         return item;
-    }
-
-    // TODO: Is there a built-in method?
-    public static String baseItemType(Item item) {
-        String type = item.getType();
-        int colon = type.indexOf(':');
-        return colon >= 0 ? type.substring(0, colon) : type;
     }
 
     private static boolean isLocationItem(Item item, SemanticTagRegistry semanticTagRegistry) {
@@ -801,41 +918,6 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             }
         }
         return false;
-    }
-
-    // TODO: Why do we extract from string here if we've previously built this string? Why do we serialize and then
-    // parse??
-    private static Set<String> extractLocationTokens(String docText) {
-        int start = docText.indexOf("Location: ");
-        int end = docText.indexOf(" | Equipment:");
-        if (start < 0 || end <= start + 10) {
-            return Set.of();
-        }
-        String locSegment = docText.substring(start + 10, end).trim();
-        if ("General".equalsIgnoreCase(locSegment)) {
-            return Set.of();
-        }
-        Set<String> tokens = new HashSet<>();
-        tokenizeInto(null, locSegment, tokens);
-        return Set.copyOf(tokens);
-    }
-
-    /**
-     * Collects the words naming what the item is from its name and the equipment, point label, type, and semantic tag
-     * fields of its serialized document; field names and state/command option labels (values, not names) are left out.
-     */
-    private static Set<String> extractTargetTokens(String itemName, String docText) {
-        Set<String> tokens = new HashSet<>();
-        tokenizeInto(null, itemName, tokens);
-        for (String field : docText.split(" \\| ")) {
-            for (String prefix : TARGET_FIELD_PREFIXES) {
-                if (field.startsWith(prefix)) {
-                    tokenizeInto(null, field.substring(prefix.length()), tokens);
-                }
-            }
-        }
-        tokens.remove("standalone");
-        return Set.copyOf(tokens);
     }
 
     /**

@@ -109,7 +109,11 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
     private final CommandMapper commandMapper;
 
     private final ReentrantReadWriteLock engineLock = new ReentrantReadWriteLock();
-    // TODO: Why the generation logic?
+    /**
+     * Incremented by each initialization and by deactivation. Cancelling the initialization future does not stop
+     * work that is already running (downloads, ONNX session creation, indexing), so that work captures the
+     * generation it was started for and only publishes engines, fails, or reschedules while it is still current.
+     */
     private final AtomicLong generation = new AtomicLong(0);
 
     private volatile GlinerHliConfiguration config;
@@ -164,8 +168,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         if (intentExtractor != null && embedder != null) {
             SemanticItemIndex itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry,
                     itemPermissionResolver, embedder, null, localeProvider.getLocale());
-            itemRegistry.addRegistryChangeListener(itemIndex);
-            itemIndex.rebuildIndex();
+            itemIndex.activate();
             this.activeEngines = new EngineBundle(intentExtractor, embedder, itemIndex);
             this.lifecycleState = LifecycleState.READY;
         }
@@ -268,8 +271,11 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
             }
 
             // Stage 2: Semantic Item Retrieval
-            // TODO: Log candidates
             List<SemanticItemIndex.ScoredItem> matches = engines.itemIndex().search(parsed, text, locale, SEARCH_TOP_K);
+            if (logger.isDebugEnabled()) {
+                logger.debug("Stage 2 candidates for '{}': {}", text, matches.stream()
+                        .map(m -> String.format(Locale.ROOT, "%s=%.3f", m.item().getName(), m.score())).toList());
+            }
             float similarityThreshold = (float) currentConfig.similarityThreshold;
             if (matches.isEmpty() || matches.getFirst().score() < similarityThreshold) {
                 throw new InterpretationException(i18n.getText(locale, "glinerhli.error.no_matching_item",
@@ -402,8 +408,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
 
             itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry, itemPermissionResolver, embedder,
                     scheduler, localeProvider.getLocale());
-            itemRegistry.addRegistryChangeListener(itemIndex);
-            itemIndex.rebuildIndex();
+            itemIndex.activate();
 
             EngineBundle bundle = new EngineBundle(intentExtractor, embedder, itemIndex);
             EngineBundle displaced = publishIfCurrentGeneration(expectedGen, bundle);
@@ -486,7 +491,6 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         if (bundle == null) {
             return;
         }
-        itemRegistry.removeRegistryChangeListener(bundle.itemIndex());
         bundle.itemIndex().deactivate();
         if (bundle.embedder() instanceof AutoCloseable closeableEmbedder) {
             closeQuietly(closeableEmbedder);
@@ -497,7 +501,6 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
     private void cleanupPartial(@Nullable GlinerIntentExtractor intentExtractor,
             @Nullable ConfigurableOnnxEmbedder embedder, @Nullable SemanticItemIndex itemIndex) {
         if (itemIndex != null) {
-            itemRegistry.removeRegistryChangeListener(itemIndex);
             itemIndex.deactivate();
         }
         if (embedder != null) {

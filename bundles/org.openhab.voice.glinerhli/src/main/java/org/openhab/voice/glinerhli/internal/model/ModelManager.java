@@ -22,6 +22,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -37,6 +38,7 @@ import org.eclipse.jetty.http.HttpMethod;
 import org.openhab.core.OpenHAB;
 import org.openhab.voice.glinerhli.internal.GlinerHliConfiguration;
 import org.openhab.voice.glinerhli.internal.GlinerHliConstants;
+import org.openhab.voice.glinerhli.internal.extraction.Gliner2Config;
 import org.openhab.voice.glinerhli.internal.extraction.GlinerMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -182,19 +184,12 @@ public class ModelManager {
      */
     static List<String> resolveGlinerOnnxRelPaths(Path glinerConfigPath, String variant, boolean dualHead)
             throws IOException {
-        JsonNode root = OBJECT_MAPPER.readTree(glinerConfigPath.toFile());
-        JsonNode variantNode = root.path("onnx_files").path(variant);
-        if (!variantNode.isObject()) {
-            throw new IOException("Variant '" + variant + "' not found in " + glinerConfigPath);
-        }
-        String encoderRel = normalizeRelativePath(variantNode.path("encoder").asText(""));
-        String boundaryRel = normalizeRelativePath(variantNode.path("boundary").asText(""));
+        Gliner2Config.OnnxFiles onnxFiles = Gliner2Config.read(glinerConfigPath).variant(variant, glinerConfigPath);
         List<String> files = new ArrayList<>();
-        files.add(encoderRel);
-        files.add(boundaryRel);
+        files.add(normalizeRelativePath(Objects.requireNonNullElse(onnxFiles.encoder(), "")));
+        files.add(normalizeRelativePath(Objects.requireNonNullElse(onnxFiles.boundary(), "")));
         if (dualHead) {
-            String classifierRel = normalizeRelativePath(variantNode.path("classifier").asText(""));
-            files.add(classifierRel);
+            files.add(normalizeRelativePath(Objects.requireNonNullElse(onnxFiles.classifier(), "")));
         }
         return files;
     }

@@ -51,6 +51,27 @@ public enum Intent {
         return label;
     }
 
+    /**
+     * Returns the intent requesting the reverse action, e.g. {@link #TURN_OFF} for {@link #TURN_ON}.
+     *
+     * @return the opposite intent, or {@code null} if the intent has none
+     */
+    public @Nullable Intent opposite() {
+        return switch (this) {
+            case TURN_ON -> TURN_OFF;
+            case TURN_OFF -> TURN_ON;
+            case OPEN -> CLOSE;
+            case CLOSE -> OPEN;
+            case INCREASE -> DECREASE;
+            case DECREASE -> INCREASE;
+            case PLAY -> PAUSE;
+            case PAUSE -> PLAY;
+            case NEXT -> PREVIOUS;
+            case PREVIOUS -> NEXT;
+            case QUERY_STATE, SET_VALUE, TOGGLE, STOP -> null;
+        };
+    }
+
     public static @Nullable Intent fromLabel(@Nullable String label) {
         if (label == null || label.isBlank()) {
             return null;

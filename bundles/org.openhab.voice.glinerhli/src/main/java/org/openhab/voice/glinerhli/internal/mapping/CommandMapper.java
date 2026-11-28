@@ -27,6 +27,7 @@ import javax.measure.Unit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemUtil;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DecimalType;
@@ -100,7 +101,7 @@ public class CommandMapper {
             throw new InterpretationException(
                     i18n.getText(locale, "glinerhli.error.no_action_recognized", "No action was recognized."));
         }
-        String baseType = SemanticItemIndex.baseItemType(effective);
+        String baseType = ItemUtil.getMainItemType(effective.getType());
 
         return switch (intent) {
             case TURN_ON -> mapOnOff(item, effective, OnOffType.ON, locale);
@@ -215,7 +216,6 @@ public class CommandMapper {
                     "Could not parse numeric value from: {0}", rawValue));
         }
         String numberPart = matcher.group(1);
-        String unitPart = matcher.group(2).trim();
 
         BigDecimal decimal;
         try {
@@ -225,12 +225,9 @@ public class CommandMapper {
                     "Invalid numeric value: {0}", rawValue), e);
         }
 
-        if (!unitPart.isEmpty()) {
-            try {
-                return QuantityType.valueOf(numberPart + " " + unitPart);
-            } catch (IllegalArgumentException e) {
-                // Fall through if trailing words are not a recognized UoM unit
-            }
+        QuantityType<?> quantity = parseQuantity(normalized);
+        if (quantity != null) {
+            return quantity;
         }
 
         if (effectiveItem instanceof NumberItem numberItem) {
@@ -240,6 +237,30 @@ public class CommandMapper {
             }
         }
         return new DecimalType(decimal);
+    }
+
+    /**
+     * Parses a normalized value with a unit, e.g. "21 °C" or "50 %", into the quantity it would be commanded as.
+     *
+     * @param normalizedValue value normalized by
+     *            {@link org.openhab.voice.glinerhli.internal.language.LanguageSupport#normalizeValue(String)}
+     * @return the quantity, or {@code null} if the value has no number, no unit, or the unit is unknown
+     */
+    public static @Nullable QuantityType<?> parseQuantity(String normalizedValue) {
+        Matcher matcher = NUMBER_AND_UNIT_PATTERN.matcher(normalizedValue);
+        if (!matcher.find()) {
+            return null;
+        }
+        String unitPart = matcher.group(2).trim();
+        if (unitPart.isEmpty()) {
+            return null;
+        }
+        try {
+            return QuantityType.valueOf(matcher.group(1) + " " + unitPart);
+        } catch (IllegalArgumentException e) {
+            // Trailing words are not a recognized UoM unit
+            return null;
+        }
     }
 
     private Command mapIncreaseDecrease(Item targetItem, String baseType, boolean increase, Locale locale)
