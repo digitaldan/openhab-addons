@@ -99,8 +99,8 @@ class ConfigurableOnnxEmbedderTest {
                 ConfigurableOnnxEmbedder.formatQuery("task: search result | query: ", "Kitchen Light"));
 
         // Prefix without {title} placeholder (e.g. E5 / BGE style)
-        assertEquals("passage: Location: Kitchen | Point: Light", ConfigurableOnnxEmbedder
-                .formatDocument("passage: ", "Kitchen Light", "Location: Kitchen | Point: Light"));
+        assertEquals("passage: Location: Kitchen | Point: Light", ConfigurableOnnxEmbedder.formatDocument("passage: ",
+                "Kitchen Light", "Location: Kitchen | Point: Light"));
         assertEquals("query: Kitchen Light", ConfigurableOnnxEmbedder.formatQuery("query: ", "Kitchen Light"));
     }
 }
