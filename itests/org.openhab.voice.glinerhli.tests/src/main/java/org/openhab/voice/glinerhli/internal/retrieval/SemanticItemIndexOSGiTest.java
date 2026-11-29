@@ -1,0 +1,385 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.voice.glinerhli.internal.retrieval;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.junit.jupiter.api.Test;
+import org.openhab.core.items.GroupFunction;
+import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.ManagedMetadataProvider;
+import org.openhab.core.items.Metadata;
+import org.openhab.core.items.MetadataKey;
+import org.openhab.core.library.items.DimmerItem;
+import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.types.CommandDescriptionBuilder;
+import org.openhab.core.types.CommandOption;
+import org.openhab.core.types.StateDescriptionFragmentBuilder;
+import org.openhab.core.types.StateOption;
+import org.openhab.core.voice.security.ItemPermissionResolver;
+import org.openhab.voice.glinerhli.internal.AbstractGlinerHliOSGiTest;
+import org.openhab.voice.glinerhli.internal.Intent;
+import org.openhab.voice.glinerhli.internal.ParsedUtterance;
+import org.openhab.voice.glinerhli.internal.TestItemProvider;
+
+/**
+ * Integration tests for {@link SemanticItemIndex} semantic model serialization and retrieval, using openHAB's real
+ * item registry, semantic tag registry, and state/command description services.
+ *
+ * @author Florian Hotze - Initial contribution
+ */
+@NonNullByDefault
+public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
+
+    private TestItemProvider createHomeItems() {
+        GroupItem groundFloor = new GroupItem("SII_GroundFloor");
+        groundFloor.setLabel("Ground Floor");
+        groundFloor.addTag("GroundFloor");
+
+        GroupItem livingRoom = new GroupItem("SII_LivingRoom");
+        livingRoom.setLabel("Living Room");
+        livingRoom.addTag("LivingRoom");
+        livingRoom.addGroupName("SII_GroundFloor");
+
+        GroupItem kitchen = new GroupItem("SII_Kitchen");
+        kitchen.setLabel("Kitchen");
+        kitchen.addTag("Kitchen");
+        kitchen.addGroupName("SII_GroundFloor");
+
+        GroupItem ceilingLight = new GroupItem("SII_CeilingLight");
+        ceilingLight.setLabel("Ceiling Light");
+        ceilingLight.addTag("Lightbulb");
+        ceilingLight.addGroupName("SII_LivingRoom");
+
+        GroupItem thermostat = new GroupItem("SII_Thermostat");
+        thermostat.setLabel("Thermostat");
+        thermostat.addTag("HVAC");
+        thermostat.addGroupName("SII_LivingRoom");
+
+        GroupItem kitchenLights = new GroupItem("SII_KitchenLights", new SwitchItem("SII_KitchenLights_base"),
+                new GroupFunction.Equality());
+        kitchenLights.setLabel("Kitchen Lights");
+        kitchenLights.addGroupName("SII_Kitchen");
+
+        DimmerItem dimmer = new DimmerItem("SII_LivingRoom_CeilingLight_Brightness");
+        dimmer.setLabel("Ceiling Light Brightness");
+        dimmer.addTag("Control");
+        dimmer.addTag("Light");
+        dimmer.addGroupName("SII_CeilingLight");
+
+        SwitchItem kitchenLight = new SwitchItem("SII_Kitchen_Light_Power");
+        kitchenLight.setLabel("Kitchen Light");
+        kitchenLight.addTag("Switch");
+        kitchenLight.addTag("Light");
+        kitchenLight.addGroupName("SII_Kitchen");
+        kitchenLight.addGroupName("SII_KitchenLights");
+
+        SwitchItem counterLight = new SwitchItem("SII_Kitchen_Counter_Light");
+        counterLight.setLabel("Kitchen Counter Light");
+        counterLight.addTag("Switch");
+        counterLight.addGroupName("SII_KitchenLights");
+
+        NumberItem temperature = new NumberItem("Number:Temperature", "SII_LivingRoom_Thermostat_Temp", unitProvider);
+        temperature.setLabel("Living Room Temperature");
+        temperature.addTag("Measurement");
+        temperature.addTag("Temperature");
+        temperature.addGroupName("SII_Thermostat");
+
+        SwitchItem scene = new SwitchItem("SII_LivingRoom_Scene");
+        scene.setLabel("Lichtszene");
+        scene.addTag("Control");
+        scene.addGroupName("SII_LivingRoom");
+
+        SwitchItem orphan = new SwitchItem("SII_OrphanSwitch");
+
+        SwitchItem leftSpot = new SwitchItem("SII_Hallway_Spot_Left");
+        leftSpot.setLabel("Hallway Spot Left");
+        SwitchItem rightSpot = new SwitchItem("SII_Hallway_Spot_Right");
+        rightSpot.setLabel("Hallway Spot Right");
+
+        return new TestItemProvider().add(groundFloor).add(livingRoom).add(kitchen).add(ceilingLight).add(thermostat)
+                .add(kitchenLights).add(dimmer).add(kitchenLight).add(counterLight).add(temperature).add(scene)
+                .add(orphan).add(leftSpot).add(rightSpot)
+                .withStateDescription("SII_LivingRoom_Scene", StateDescriptionFragmentBuilder.create()
+                        .withOptions(List.of(new StateOption("100", "Hell"), new StateOption("0", "Aus"))).build())
+                .withCommandDescription("SII_LivingRoom_Scene", CommandDescriptionBuilder.create()
+                        .withCommandOption(new CommandOption("50", "Gemütlich")).build());
+    }
+
+    private String serialize(String itemName) {
+        Item item = Objects.requireNonNull(itemRegistry.get(itemName));
+        return SemanticItemIndex.serializeItem(item, itemRegistry, semanticTagRegistry, Locale.ENGLISH);
+    }
+
+    @Test
+    public void serializesSemanticHierarchyOfPoints() {
+        registerItems(createHomeItems());
+
+        assertEquals(
+                "Location: Living Room, Ground Floor | Equipment: Ceiling Light | Point: Ceiling Light Brightness | Type: Dimmer | Semantic Tags: Control, Light",
+                serialize("SII_LivingRoom_CeilingLight_Brightness"));
+        assertEquals(
+                "Location: Kitchen, Ground Floor | Equipment: Standalone | Point: Kitchen Light | Type: Switch | Semantic Tags: Light, Switch",
+                serialize("SII_Kitchen_Light_Power"));
+        assertEquals(
+                "Location: Living Room, Ground Floor | Equipment: Thermostat | Point: Living Room Temperature | Type: Number:Temperature | Semantic Tags: Measurement, Temperature",
+                serialize("SII_LivingRoom_Thermostat_Temp"));
+        assertEquals(
+                "Location: General | Equipment: Standalone | Point: SII_OrphanSwitch | Type: Switch | Semantic Tags: ",
+                serialize("SII_OrphanSwitch"));
+    }
+
+    @Test
+    public void includesStateAndCommandDescriptionOptions() {
+        registerItems(createHomeItems());
+
+        String serialized = serialize("SII_LivingRoom_Scene");
+        assertTrue(serialized.contains("| Options: Hell, Aus, Gemütlich"), serialized);
+    }
+
+    @Test
+    public void searchFiltersByIntentCompatibilityAndResolvesAllScopeGroup() {
+        registerItems(createHomeItems());
+
+        TextEmbedder stubEmbedder = new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                if (content.contains("Kitchen") && content.contains("Switch")) {
+                    return new float[] { 0.99f, 0.14f, 0.0f };
+                }
+                if (content.contains("Temperature")) {
+                    return new float[] { 0.0f, 0.0f, 1.0f };
+                }
+                return new float[] { 0.1f, 0.99f, 0.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return query.contains("temperature") ? new float[] { 0.0f, 0.0f, 1.0f }
+                        : new float[] { 1.0f, 0.0f, 0.0f };
+            }
+        };
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                stubEmbedder, null, Locale.ENGLISH);
+        index.rebuildIndex();
+
+        List<SemanticItemIndex.ScoredItem> queryResults = index.search(
+                new ParsedUtterance(Intent.QUERY_STATE, 0.95f, "temperature", "living room", null, false),
+                "What is the temperature in the living room?", Locale.ENGLISH, 5);
+        assertFalse(queryResults.isEmpty());
+        assertEquals("SII_LivingRoom_Thermostat_Temp", queryResults.getFirst().item().getName());
+
+        List<SemanticItemIndex.ScoredItem> allResults = index.search(
+                new ParsedUtterance(Intent.TURN_OFF, 0.95f, "lights", "kitchen", null, true),
+                "Turn off all lights in the kitchen", Locale.ENGLISH, 5);
+        assertFalse(allResults.isEmpty());
+        assertTrue(allResults.stream().noneMatch(r -> r.item().getName().equals("SII_LivingRoom_Thermostat_Temp")));
+    }
+
+    @Test
+    public void rejectsCandidatesNotNamedByTheUtterance() {
+        registerItems(createHomeItems());
+
+        TextEmbedder uniformEmbedder = new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
+            }
+        };
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder, null, Locale.ENGLISH);
+        index.rebuildIndex();
+
+        // Only the location is named: no item may be chosen even though all candidates are equally similar
+        assertTrue(index.search(new ParsedUtterance(Intent.QUERY_STATE, 0.9f, null, "kitchen", null, false),
+                "Is it too dark in the kitchen?", Locale.ENGLISH, 5).isEmpty());
+        // Two spots are named equally well: the request is ambiguous
+        assertTrue(index.search(new ParsedUtterance(Intent.TURN_ON, 0.9f, "hallway spot", null, null, false),
+                "Turn on the hallway spot", Locale.ENGLISH, 5).isEmpty());
+        // The fully named "Kitchen Light" is preferred over the "Kitchen Counter Light"
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_ON, 0.9f, "light", "kitchen", null, false),
+                "Turn on the light in the kitchen", "SII_Kitchen_Light_Power");
+        // A state query must be fully explained by the item: the temperature item does not explain "sun"
+        assertTopMatch(index, new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperature", "living room", null, false),
+                "What is the temperature in the living room?", "SII_LivingRoom_Thermostat_Temp");
+        assertTrue(index.search(new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperature", null, null, false),
+                "What is the temperature of the sun?", Locale.ENGLISH, 5).isEmpty());
+        // Naming the counter light selects it
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_ON, 0.9f, "counter light", "kitchen", null, false),
+                "Turn on the counter light in the kitchen", "SII_Kitchen_Counter_Light");
+    }
+
+    @Test
+    public void removingALocationGroupRemovesItFromItsMembers() {
+        TestItemProvider provider = createHomeItems();
+        registerItems(provider);
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, Locale.ENGLISH);
+        index.activate();
+        try {
+            // The item names include their room, so use the floor, which only the location hierarchy names
+            ParsedUtterance parsed = new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", "ground floor", null,
+                    false);
+            String utterance = "Turn on the ceiling light on the ground floor";
+            assertTopMatch(index, parsed, utterance, "SII_LivingRoom_CeilingLight_Brightness");
+
+            provider.remove("SII_GroundFloor");
+            waitForAssert(() -> assertNull(itemRegistry.get("SII_GroundFloor")));
+
+            // The registry has already emptied the removed group, but the items below it must not keep its location
+            assertTrue(index.search(parsed, utterance, Locale.ENGLISH, 5).isEmpty());
+            assertTopMatch(index,
+                    new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", "living room", null, false),
+                    "Turn on the ceiling light in the living room", "SII_LivingRoom_CeilingLight_Brightness");
+        } finally {
+            index.deactivate();
+        }
+    }
+
+    @Test
+    public void followsItemAccessChanges() {
+        registerItems(createHomeItems());
+        ManagedMetadataProvider metadataProvider = Objects.requireNonNull(getService(ManagedMetadataProvider.class));
+        MetadataKey counterLightAccess = new MetadataKey(ItemPermissionResolver.VOICE_SYSTEM_NAMESPACE,
+                "SII_Kitchen_Counter_Light");
+        metadataProvider.add(
+                new Metadata(counterLightAccess, "", Map.of(ItemPermissionResolver.PERMISSION_PROPERTY, "NO_ACCESS")));
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, Locale.ENGLISH);
+        try {
+            index.activate();
+            int accessibleSize = index.size();
+            ParsedUtterance parsed = new ParsedUtterance(Intent.TURN_ON, 0.9f, "counter light", "kitchen", null, false);
+            String utterance = "Turn on the counter light in the kitchen";
+            assertTrue(index.search(parsed, utterance, Locale.ENGLISH, 5).stream()
+                    .noneMatch(match -> match.item().getName().equals("SII_Kitchen_Counter_Light")));
+
+            metadataProvider.remove(counterLightAccess);
+            waitForAssert(() -> assertEquals(accessibleSize + 1, index.size()));
+            assertTopMatch(index, parsed, utterance, "SII_Kitchen_Counter_Light");
+
+            metadataProvider.add(new Metadata(counterLightAccess, "",
+                    Map.of(ItemPermissionResolver.PERMISSION_PROPERTY, "NO_ACCESS")));
+            waitForAssert(() -> assertEquals(accessibleSize, index.size()));
+            assertTrue(index.search(parsed, utterance, Locale.ENGLISH, 5).stream()
+                    .noneMatch(match -> match.item().getName().equals("SII_Kitchen_Counter_Light")));
+        } finally {
+            index.deactivate();
+            metadataProvider.remove(counterLightAccess);
+        }
+    }
+
+    @Test
+    public void indexesOnlyLabeledItems() {
+        registerItems(createHomeItems());
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, Locale.ENGLISH);
+        index.rebuildIndex();
+
+        // Semantic container groups without a base item and the unlabeled switch are not indexed
+        assertEquals(8, index.size());
+    }
+
+    private static TextEmbedder uniformEmbedder() {
+        return new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
+            }
+        };
+    }
+
+    private static void assertTopMatch(SemanticItemIndex index, ParsedUtterance parsed, String utterance,
+            String expectedItem) {
+        List<SemanticItemIndex.ScoredItem> matches = index.search(parsed, utterance, Locale.ENGLISH, 5);
+        assertFalse(matches.isEmpty(), utterance);
+        assertEquals(expectedItem, matches.getFirst().item().getName(), utterance);
+    }
+
+    @Test
+    public void deactivateWaitsForEmbeddingsInProgress() throws Exception {
+        registerItems(createHomeItems());
+        CountDownLatch embedding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean deactivated = new AtomicBoolean();
+        AtomicInteger embeddingsAfterDeactivation = new AtomicInteger();
+        TextEmbedder blockingEmbedder = new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                if (deactivated.get()) {
+                    embeddingsAfterDeactivation.incrementAndGet();
+                }
+                embedding.countDown();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
+            }
+        };
+        ExecutorService indexExecutor = Executors.newSingleThreadExecutor();
+        try {
+            SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                    blockingEmbedder, indexExecutor, Locale.ENGLISH);
+            // Rebuild asynchronously, as on a registry change, and block within the first embedding
+            index.allItemsChanged(List.of());
+            assertTrue(embedding.await(30, TimeUnit.SECONDS));
+
+            CompletableFuture<Void> deactivation = CompletableFuture.runAsync(index::deactivate);
+            assertThrows(TimeoutException.class, () -> deactivation.get(500, TimeUnit.MILLISECONDS),
+                    "deactivate() must wait until the embedding in progress has finished");
+
+            deactivated.set(true);
+            release.countDown();
+            deactivation.get(30, TimeUnit.SECONDS);
+            indexExecutor.shutdown();
+            assertTrue(indexExecutor.awaitTermination(30, TimeUnit.SECONDS));
+            assertEquals(0, embeddingsAfterDeactivation.get());
+        } finally {
+            release.countDown();
+            indexExecutor.shutdownNow();
+        }
+    }
+}

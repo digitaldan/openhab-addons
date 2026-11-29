@@ -1,0 +1,253 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.voice.glinerhli.internal;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.openhab.voice.glinerhli.internal.GlinerHliConstants.SERVICE_PID;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Hashtable;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.openhab.core.events.Event;
+import org.openhab.core.events.EventSubscriber;
+import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.events.ItemCommandEvent;
+import org.openhab.core.types.Command;
+import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.voice.glinerhli.internal.model.ModelManager;
+import org.osgi.service.cm.Configuration;
+import org.osgi.service.cm.ConfigurationAdmin;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Base class for real-model end-to-end evaluations of the GLiNER HLI service registered in the OSGi runtime against
+ * the {@code demo-items.json} item snapshot; subclasses provide the cases of one language. Requires the local models
+ * configured by the {@code glinerhli.test.models}
+ * system property (see {@code itest.bndrun}) and is skipped when they are absent.
+ * <p>
+ * Rejections are expected outcomes: chained interpreters (e.g. an LLM) handle what this interpreter cannot interpret
+ * unambiguously, so a wrong interpretation is worse than a failed one.
+ *
+ * @author Florian Hotze - Initial contribution
+ */
+@NonNullByDefault
+public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest {
+
+    private static final long MODEL_LOAD_TIMEOUT_MS = 300_000;
+    private static final long COMMAND_EVENT_TIMEOUT_MS = 10_000;
+
+    protected record CommandCase(String utterance, String expectedItem, Command expectedCommand) {
+    }
+
+    protected record QueryCase(String utterance, String expectedSubstring) {
+    }
+
+    protected record RejectCase(String utterance) {
+    }
+
+    protected static CommandCase command(String utterance, String expectedItem, Command expectedCommand) {
+        return new CommandCase(utterance, expectedItem, expectedCommand);
+    }
+
+    protected static QueryCase query(String utterance, String expectedSubstring) {
+        return new QueryCase(utterance, expectedSubstring);
+    }
+
+    protected static RejectCase reject(String utterance) {
+        return new RejectCase(utterance);
+    }
+
+    /**
+     * @return the locale of all utterances of this test
+     */
+    protected abstract Locale locale();
+
+    /**
+     * @return utterances that must post exactly the expected command
+     */
+    protected abstract List<CommandCase> commandCases();
+
+    /**
+     * @return state queries whose response must contain the expected text
+     */
+    protected abstract List<QueryCase> queryCases();
+
+    /**
+     * @return utterances that must fail interpretation, so that a chained interpreter can handle them
+     */
+    protected abstract List<RejectCase> rejectCases();
+
+    private final Logger logger = LoggerFactory.getLogger(getClass());
+    private final List<ItemCommandEvent> commandEvents = new CopyOnWriteArrayList<>();
+    private @Nullable Configuration configuration;
+
+    @BeforeEach
+    public void setUp() throws IOException {
+        Path modelsDir = Path.of(System.getProperty("glinerhli.test.models",
+                Path.of(System.getProperty("user.home"), ".cache", "openhab-voice-glinerhli-test-models").toString()));
+        GlinerHliConfiguration defaults = new GlinerHliConfiguration();
+        String glinerRepoId = System.getProperty("glinerhli.test.repo", "");
+        if (glinerRepoId.isBlank()) {
+            glinerRepoId = defaults.glinerRepoId;
+        }
+        Path glinerDir = ModelManager.resolveRepositoryDir(modelsDir, GlinerHliConstants.GLINER_SUBDIR, glinerRepoId);
+        Path embeddingDir = ModelManager.resolveRepositoryDir(modelsDir, GlinerHliConstants.EMBEDDING_SUBDIR,
+                defaults.embeddingRepoId);
+        Assumptions.assumeTrue(
+                Files.isRegularFile(glinerDir.resolve("gliner2_config.json"))
+                        && Files.isRegularFile(embeddingDir.resolve(defaults.embeddingModelRelPath)),
+                "Skipping real-model evaluation because models are absent in " + modelsDir.toAbsolutePath());
+
+        registerItems(DemoItems.load(unitProvider));
+        registerService(new EventSubscriber() {
+            @Override
+            public Set<String> getSubscribedEventTypes() {
+                return Set.of(ItemCommandEvent.TYPE);
+            }
+
+            @Override
+            public void receive(Event event) {
+                if (event instanceof ItemCommandEvent commandEvent) {
+                    commandEvents.add(commandEvent);
+                }
+            }
+        }, EventSubscriber.class.getName());
+
+        ConfigurationAdmin configurationAdmin = getService(ConfigurationAdmin.class);
+        assertNotNull(configurationAdmin);
+        Configuration config = configurationAdmin.getConfiguration(SERVICE_PID, null);
+        Hashtable<String, Object> properties = new Hashtable<>();
+        properties.put("modelBasePath", modelsDir.toAbsolutePath().toString());
+        properties.put("autoDownloadModels", false);
+        properties.put("glinerRepoId", glinerRepoId);
+        String variant = System.getProperty("glinerhli.test.variant", "");
+        if (!variant.isBlank()) {
+            properties.put("glinerVariant", variant);
+        }
+        config.update(properties);
+        configuration = config;
+    }
+
+    @AfterEach
+    public void tearDown() throws IOException {
+        Configuration config = configuration;
+        if (config != null) {
+            config.delete();
+        }
+    }
+
+    @Test
+    public void evaluatesRealModelsAgainstDemoServerItems() {
+        HumanLanguageInterpreter interpreter = getService(HumanLanguageInterpreter.class,
+                GlinerHumanLanguageInterpreter.class);
+        assertNotNull(interpreter);
+        // The component reloads its models asynchronously after the configuration update
+        waitForAssert(() -> assertDoesNotThrow(() -> interpreter.interpret(Locale.ENGLISH, "What is the humidity?")),
+                MODEL_LOAD_TIMEOUT_MS, 1000);
+
+        StringBuilder report = new StringBuilder();
+        int failures = 0;
+        for (CommandCase tc : commandCases()) {
+            failures += evaluateCommand(interpreter, tc, report) ? 0 : 1;
+        }
+        for (QueryCase qc : queryCases()) {
+            failures += evaluateQuery(interpreter, qc, report) ? 0 : 1;
+        }
+        for (RejectCase rc : rejectCases()) {
+            failures += evaluateReject(interpreter, rc, report) ? 0 : 1;
+        }
+        logger.info("Demo server E2E evaluation:\n{}", report);
+        assertEquals(0, failures, "Some demo E2E cases failed:\n" + report);
+    }
+
+    private boolean evaluateCommand(HumanLanguageInterpreter interpreter, CommandCase tc, StringBuilder report) {
+        commandEvents.clear();
+        String response;
+        try {
+            response = interpreter.interpret(locale(), tc.utterance());
+        } catch (InterpretationException e) {
+            report.append(String.format("FAIL [%s] rejected: %s%n", tc.utterance(), e.getMessage()));
+            return false;
+        }
+        boolean received = waitFor(() -> commandEvents.stream().anyMatch(e -> isExpected(e, tc)),
+                COMMAND_EVENT_TIMEOUT_MS, 50);
+        Set<String> allowedItems = allowedTargets(tc.expectedItem());
+        List<String> unexpected = commandEvents.stream().filter(e -> !allowedItems.contains(e.getItemName()))
+                .map(e -> e.getItemName() + "=" + e.getItemCommand()).toList();
+        if (!received || !unexpected.isEmpty()) {
+            report.append(String.format("FAIL [%s] expected (%s, %s), got %s%n", tc.utterance(), tc.expectedItem(),
+                    tc.expectedCommand(), commandEvents.stream().map(e -> e.getItemName() + "=" + e.getItemCommand())
+                            .collect(Collectors.joining(", "))));
+            return false;
+        }
+        report.append(String.format("PASS [%s] -> (%s, %s) '%s'%n", tc.utterance(), tc.expectedItem(),
+                tc.expectedCommand(), response));
+        return true;
+    }
+
+    private boolean evaluateQuery(HumanLanguageInterpreter interpreter, QueryCase qc, StringBuilder report) {
+        try {
+            String response = interpreter.interpret(locale(), qc.utterance());
+            boolean pass = response.contains(qc.expectedSubstring());
+            report.append(String.format("%s [%s] -> '%s'%n", pass ? "PASS" : "FAIL", qc.utterance(), response));
+            return pass;
+        } catch (InterpretationException e) {
+            report.append(String.format("FAIL [%s] rejected: %s%n", qc.utterance(), e.getMessage()));
+            return false;
+        }
+    }
+
+    private boolean evaluateReject(HumanLanguageInterpreter interpreter, RejectCase rc, StringBuilder report) {
+        try {
+            String response = interpreter.interpret(locale(), rc.utterance());
+            report.append(String.format("FAIL [%s] expected rejection, got '%s'%n", rc.utterance(), response));
+            return false;
+        } catch (InterpretationException e) {
+            report.append(String.format("PASS [%s] rejected: %s%n", rc.utterance(), e.getMessage()));
+            return true;
+        }
+    }
+
+    private static boolean isExpected(ItemCommandEvent event, CommandCase tc) {
+        return tc.expectedItem().equals(event.getItemName()) && tc.expectedCommand().equals(event.getItemCommand());
+    }
+
+    /**
+     * Commands sent to a group may be forwarded to its members by the runtime.
+     */
+    private Set<String> allowedTargets(String itemName) {
+        Item item = itemRegistry.get(itemName);
+        if (item instanceof GroupItem group) {
+            Set<String> names = group.getAllMembers().stream().map(Item::getName).collect(Collectors.toSet());
+            names.add(itemName);
+            return names;
+        }
+        return Set.of(itemName);
+    }
+}
