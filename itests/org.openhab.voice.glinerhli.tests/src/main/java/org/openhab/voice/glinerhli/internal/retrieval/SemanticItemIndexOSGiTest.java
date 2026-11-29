@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -186,7 +187,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
             }
         };
         SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                stubEmbedder, null, Locale.ENGLISH);
+                stubEmbedder, null, () -> Locale.ENGLISH);
         index.rebuildIndex();
 
         List<SemanticItemIndex.ScoredItem> queryResults = index.search(
@@ -218,7 +219,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
             }
         };
         SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                uniformEmbedder, null, Locale.ENGLISH);
+                uniformEmbedder, null, () -> Locale.ENGLISH);
         index.rebuildIndex();
 
         // Only the location is named: no item may be chosen even though all candidates are equally similar
@@ -245,7 +246,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         TestItemProvider provider = createHomeItems();
         registerItems(provider);
         SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                uniformEmbedder(), null, Locale.ENGLISH);
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
         index.activate();
         try {
             // The item names include their room, so use the floor, which only the location hierarchy names
@@ -276,7 +277,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         metadataProvider.add(
                 new Metadata(counterLightAccess, "", Map.of(ItemPermissionResolver.PERMISSION_PROPERTY, "NO_ACCESS")));
         SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                uniformEmbedder(), null, Locale.ENGLISH);
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
         try {
             index.activate();
             int accessibleSize = index.size();
@@ -304,11 +305,159 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
     public void indexesOnlyLabeledItems() {
         registerItems(createHomeItems());
         SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                uniformEmbedder(), null, Locale.ENGLISH);
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
         index.rebuildIndex();
 
         // Semantic container groups without a base item and the unlabeled switch are not indexed
         assertEquals(8, index.size());
+    }
+
+    @Test
+    public void allScopeCommandsTheMatchedItemsRatherThanAHouseWideGroup() {
+        GroupItem basement = new GroupItem("SII_Basement");
+        basement.setLabel("Basement");
+        basement.addTag("Basement");
+
+        GroupItem allLights = new GroupItem("SII_AllLights", new SwitchItem("SII_AllLights_base"),
+                new GroupFunction.Equality());
+        allLights.setLabel("All Lights");
+
+        SwitchItem workbenchLight = new SwitchItem("SII_Workbench_Light");
+        workbenchLight.setLabel("Workbench Light");
+        workbenchLight.addTag("Light");
+        workbenchLight.addGroupName("SII_Basement");
+        workbenchLight.addGroupName("SII_AllLights");
+
+        SwitchItem shelfLight = new SwitchItem("SII_Shelf_Light");
+        shelfLight.setLabel("Shelf Light");
+        shelfLight.addTag("Light");
+        shelfLight.addGroupName("SII_Basement");
+        shelfLight.addGroupName("SII_AllLights");
+
+        SwitchItem porchLight = new SwitchItem("SII_Porch_Light");
+        porchLight.setLabel("Porch Light");
+        porchLight.addTag("Light");
+        porchLight.addGroupName("SII_AllLights");
+
+        registerItems(new TestItemProvider().add(basement).add(allLights).add(workbenchLight).add(shelfLight)
+                .add(porchLight));
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        // Both basement lights belong to the group of all lights, which must not be commanded in their place
+        List<String> matches = index
+                .search(new ParsedUtterance(Intent.TURN_OFF, 0.9f, "lights", "basement", null, true),
+                        "Turn off all lights in the basement", Locale.ENGLISH, 5)
+                .stream().map(match -> match.item().getName()).sorted().toList();
+        assertEquals(List.of("SII_Shelf_Light", "SII_Workbench_Light"), matches);
+    }
+
+    @Test
+    public void allScopeStateQueryMustBeExplainedByTheItems() {
+        registerItems(createHomeItems());
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        // "warm" names a temperature, but no item explains "planets"
+        assertTrue(index.search(new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "planets", null, null, true),
+                "How warm are all the planets?", Locale.ENGLISH, 5).isEmpty());
+        // The plural "temperatures" is explained by the temperature item
+        List<SemanticItemIndex.ScoredItem> matches = index.search(
+                new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperatures", null, null, true),
+                "Tell me all the temperatures", Locale.ENGLISH, 5);
+        assertEquals(List.of("SII_LivingRoom_Thermostat_Temp"),
+                matches.stream().map(match -> match.item().getName()).toList());
+    }
+
+    @Test
+    public void appliesItemChangesDuringTheInitialBuild() throws Exception {
+        TestItemProvider provider = createHomeItems();
+        registerItems(provider);
+        CountDownLatch embedding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean firstEmbedding = new AtomicBoolean(true);
+        TextEmbedder blockingEmbedder = new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                if (firstEmbedding.getAndSet(false)) {
+                    embedding.countDown();
+                    try {
+                        release.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
+            }
+        };
+        ExecutorService indexExecutor = Executors.newSingleThreadExecutor();
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                blockingEmbedder, indexExecutor, () -> Locale.ENGLISH);
+        try {
+            CompletableFuture<Void> activation = CompletableFuture.runAsync(index::activate);
+            assertTrue(embedding.await(30, TimeUnit.SECONDS));
+
+            // Change the registry while the index is being built from a snapshot of it
+            provider.remove("SII_Kitchen_Counter_Light");
+            SwitchItem garageLight = new SwitchItem("SII_Garage_Light");
+            garageLight.setLabel("Garage Light");
+            provider.add(garageLight);
+            release.countDown();
+            activation.get(30, TimeUnit.SECONDS);
+
+            waitForAssert(() -> assertTopMatch(index,
+                    new ParsedUtterance(Intent.TURN_ON, 0.9f, "garage light", null, null, false),
+                    "Turn on the garage light", "SII_Garage_Light"));
+            waitForAssert(() -> assertTrue(index
+                    .search(new ParsedUtterance(Intent.TURN_ON, 0.9f, "counter light", null, null, false),
+                            "Turn on the counter light", Locale.ENGLISH, 5)
+                    .stream().noneMatch(match -> match.item().getName().equals("SII_Kitchen_Counter_Light"))));
+            assertNull(itemRegistry.get("SII_Kitchen_Counter_Light"));
+        } finally {
+            release.countDown();
+            index.deactivate();
+            indexExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void reindexesWhenTheLocaleChanges() {
+        registerItems(createHomeItems());
+        AtomicReference<Locale> locale = new AtomicReference<>(Locale.ENGLISH);
+        AtomicInteger embeddings = new AtomicInteger();
+        TextEmbedder countingEmbedder = new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                embeddings.incrementAndGet();
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
+            }
+        };
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                countingEmbedder, null, locale::get);
+        index.rebuildIndex();
+        int indexed = embeddings.get();
+        assertEquals(index.size(), indexed);
+
+        ParsedUtterance parsed = new ParsedUtterance(Intent.TURN_ON, 0.9f, "light", "kitchen", null, false);
+        index.search(parsed, "Turn on the light in the kitchen", Locale.ENGLISH, 5);
+        assertEquals(indexed, embeddings.get());
+
+        // The option labels are indexed in the system locale, so a locale change requires indexing them again
+        locale.set(Locale.GERMAN);
+        index.search(parsed, "Turn on the light in the kitchen", Locale.ENGLISH, 5);
+        assertEquals(2 * indexed, embeddings.get());
     }
 
     private static TextEmbedder uniformEmbedder() {
@@ -362,7 +511,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         ExecutorService indexExecutor = Executors.newSingleThreadExecutor();
         try {
             SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
-                    blockingEmbedder, indexExecutor, Locale.ENGLISH);
+                    blockingEmbedder, indexExecutor, () -> Locale.ENGLISH);
             // Rebuild asynchronously, as on a registry change, and block within the first embedding
             index.allItemsChanged(List.of());
             assertTrue(embedding.await(30, TimeUnit.SECONDS));

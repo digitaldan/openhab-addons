@@ -187,6 +187,9 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("Wie hoch ist die Luftfeuchtigkeit in der Sahara?"), //
                 reject("Wie warm ist es in der Wüste?"), //
                 reject("Wie stark ist der Wind auf dem Mount Everest?"), //
+                // General knowledge with an "all" quantifier
+                reject("Wie warm sind alle Planeten?"), //
+                reject("Wie viel Strom erzeugen alle Kraftwerke?"), //
                 // Devices that do not exist
                 reject("Schalte den Fernseher ein"), //
                 reject("Schalte den Fernseher im Schlafzimmer ein"), //

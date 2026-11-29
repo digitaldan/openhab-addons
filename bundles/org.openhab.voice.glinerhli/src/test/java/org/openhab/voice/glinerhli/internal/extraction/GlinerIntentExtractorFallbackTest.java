@@ -90,8 +90,7 @@ class GlinerIntentExtractorFallbackTest {
 
     @Test
     void resolvesRelativeChangeByAmountAsIncrease() {
-        // A value does not imply setting it when the action is relative
-        // TODO: The value should be increased by the given value, not generally increased
+        // A value does not imply setting it when the action is relative; the mapper applies it as the amount
         assertEquals(Intent.INCREASE, GlinerIntentExtractor.resolveFallbackIntent(Locale.GERMAN, "wärmer", "2 Grad",
                 "Mach die Heizung 2 Grad wärmer"));
     }

@@ -18,6 +18,7 @@ import java.text.NumberFormat;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -107,8 +108,8 @@ public class CommandMapper {
             case TURN_ON -> mapOnOff(item, effective, OnOffType.ON, locale);
             case TURN_OFF -> mapOnOff(item, effective, OnOffType.OFF, locale);
             case SET_VALUE -> mapSetValue(parsed.value(), item, effective, baseType, locale);
-            case INCREASE -> mapIncreaseDecrease(item, baseType, true, locale);
-            case DECREASE -> mapIncreaseDecrease(item, baseType, false, locale);
+            case INCREASE -> mapIncreaseDecrease(parsed.value(), item, baseType, true, locale);
+            case DECREASE -> mapIncreaseDecrease(parsed.value(), item, baseType, false, locale);
             case OPEN -> mapOpenClose(item, baseType, true, locale);
             case CLOSE -> mapOpenClose(item, baseType, false, locale);
             case STOP -> mapStop(item, effective, baseType, locale);
@@ -263,25 +264,43 @@ public class CommandMapper {
         }
     }
 
-    private Command mapIncreaseDecrease(Item targetItem, String baseType, boolean increase, Locale locale)
-            throws InterpretationException {
+    /**
+     * Maps a relative change. A spoken amount (e.g. "5 degrees warmer", "20 % brighter") is applied to the current
+     * state; without an amount, or with a value that has no number (e.g. "a bit"), the item is changed by one step.
+     *
+     * @param rawValue spoken amount, or {@code null} if none was given
+     */
+    private Command mapIncreaseDecrease(@Nullable String rawValue, Item targetItem, String baseType, boolean increase,
+            Locale locale) throws InterpretationException {
+        String normalized = rawValue != null ? normalizeLocalizedValue(locale, rawValue.trim()) : "";
+        BigDecimal amount = extractNumber(normalized);
+        if (amount != null && amount.signum() < 0) {
+            throw invalidAmount(targetItem, Objects.requireNonNull(rawValue), locale);
+        }
         switch (baseType) {
             case CoreItemFactory.DIMMER, CoreItemFactory.COLOR -> {
-                if (targetItem.getAcceptedCommandTypes().contains(IncreaseDecreaseType.class)) {
+                if (amount == null && targetItem.getAcceptedCommandTypes().contains(IncreaseDecreaseType.class)) {
                     return increase ? IncreaseDecreaseType.INCREASE : IncreaseDecreaseType.DECREASE;
                 }
                 PercentType current = targetItem.getStateAs(PercentType.class);
-                int basePercent = current != null ? current.intValue() : (increase ? 0 : 100);
-                int nextPercent = Math.clamp(basePercent + (increase ? DIMMER_STEP_PERCENT : -DIMMER_STEP_PERCENT), 0,
-                        100);
-                return new PercentType(nextPercent);
+                if (amount == null) {
+                    int basePercent = current != null ? current.intValue() : (increase ? 0 : 100);
+                    return new PercentType(
+                            Math.clamp(basePercent + (increase ? DIMMER_STEP_PERCENT : -DIMMER_STEP_PERCENT), 0, 100));
+                }
+                return adjustPercent(current, percentAmount(normalized, amount, targetItem, rawValue, locale), increase,
+                        targetItem, locale);
             }
             case CoreItemFactory.ROLLERSHUTTER -> {
-                return increase ? UpDownType.UP : UpDownType.DOWN;
+                if (amount == null) {
+                    return increase ? UpDownType.UP : UpDownType.DOWN;
+                }
+                // Raising a rollershutter (UP) lowers its percentage, as 0 % is fully open
+                return adjustPercent(targetItem.getStateAs(PercentType.class),
+                        percentAmount(normalized, amount, targetItem, rawValue, locale), !increase, targetItem, locale);
             }
             case CoreItemFactory.NUMBER -> {
                 State state = targetItem.getState();
-                BigDecimal delta = increase ? BigDecimal.ONE : BigDecimal.ONE.negate();
                 if (state instanceof QuantityType<?> quantityState) {
                     QuantityType<?> base = quantityState;
                     // Dimensionless states are commonly held in the system unit "one" (e.g. 0.25 for 25 %), where
@@ -293,10 +312,14 @@ public class CommandMapper {
                             base = percent;
                         }
                     }
-                    return new QuantityType<>(base.toBigDecimal().add(delta), base.getUnit());
+                    BigDecimal delta = amount == null ? BigDecimal.ONE
+                            : quantityDelta(base, normalized, amount, targetItem, rawValue, locale);
+                    return new QuantityType<>(base.toBigDecimal().add(increase ? delta : delta.negate()),
+                            base.getUnit());
                 }
                 if (state instanceof DecimalType decimalState) {
-                    return new DecimalType(decimalState.toBigDecimal().add(delta));
+                    BigDecimal delta = amount == null ? BigDecimal.ONE : amount;
+                    return new DecimalType(decimalState.toBigDecimal().add(increase ? delta : delta.negate()));
                 }
                 throw new InterpretationException(i18n.getText(locale, "glinerhli.error.adjust_unknown_state",
                         "Cannot adjust {0} because its current value is unknown.", displayName(targetItem)));
@@ -305,6 +328,56 @@ public class CommandMapper {
 
         throw new InterpretationException(i18n.getText(locale, "glinerhli.error.adjust_unsupported",
                 "{0} cannot be increased or decreased.", displayName(targetItem)));
+    }
+
+    /**
+     * Returns the spoken amount as a percentage, rejecting amounts with another unit than percent.
+     */
+    private BigDecimal percentAmount(String normalized, BigDecimal amount, Item targetItem, @Nullable String rawValue,
+            Locale locale) throws InterpretationException {
+        Matcher matcher = NUMBER_AND_UNIT_PATTERN.matcher(normalized);
+        String unit = matcher.find() ? matcher.group(2).trim() : "";
+        if (!unit.isEmpty() && !"%".equals(unit)) {
+            throw invalidAmount(targetItem, Objects.requireNonNull(rawValue), locale);
+        }
+        return amount;
+    }
+
+    private PercentType adjustPercent(@Nullable PercentType current, BigDecimal amount, boolean add, Item targetItem,
+            Locale locale) throws InterpretationException {
+        if (current == null) {
+            throw new InterpretationException(i18n.getText(locale, "glinerhli.error.adjust_unknown_state",
+                    "Cannot adjust {0} because its current value is unknown.", displayName(targetItem)));
+        }
+        BigDecimal next = current.toBigDecimal().add(add ? amount : amount.negate());
+        return new PercentType(
+                next.max(BigDecimal.ZERO).min(BigDecimal.valueOf(100)).setScale(0, RoundingMode.HALF_UP));
+    }
+
+    /**
+     * Converts the spoken amount into a difference in the unit of the current state. An amount without unit is taken
+     * in the state's unit; an amount with unit is converted as a difference, so that "2 °F" on a °C item adds 1.1 °C
+     * rather than the absolute temperature of 2 °F.
+     */
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    private BigDecimal quantityDelta(QuantityType<?> base, String normalized, BigDecimal amount, Item targetItem,
+            @Nullable String rawValue, Locale locale) throws InterpretationException {
+        QuantityType<?> spoken = parseQuantity(normalized);
+        if (spoken == null) {
+            return amount;
+        }
+        QuantityType<?> converted = spoken.getUnit().isCompatible(base.getUnit())
+                ? ((QuantityType) spoken).toUnitRelative(base.getUnit())
+                : null;
+        if (converted == null) {
+            throw invalidAmount(targetItem, Objects.requireNonNull(rawValue), locale);
+        }
+        return converted.toBigDecimal();
+    }
+
+    private InterpretationException invalidAmount(Item targetItem, String rawValue, Locale locale) {
+        return new InterpretationException(i18n.getText(locale, "glinerhli.error.adjust_invalid_amount",
+                "{0} cannot be adjusted by {1}.", displayName(targetItem), rawValue.trim()));
     }
 
     private Command mapOpenClose(Item targetItem, String baseType, boolean open, Locale locale)

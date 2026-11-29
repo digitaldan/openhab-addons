@@ -218,6 +218,31 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
     }
 
     @Test
+    public void rejectsAllScopeToggleOfItemsInDifferentStates() {
+        ((SwitchItem) Objects.requireNonNull(itemRegistry.get(KITCHEN_CEILING_LIGHT))).setState(OnOffType.ON);
+        ((SwitchItem) Objects.requireNonNull(itemRegistry.get("IT_Kitchen_Counter_Light"))).setState(OnOffType.OFF);
+        GlinerHumanLanguageInterpreter interpreter = createReadyInterpreter(
+                stubExtractor(new ParsedUtterance(Intent.TOGGLE, 0.95f, "lights", "kitchen", null, true)));
+
+        InterpretationException e = assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.ENGLISH, "Toggle all lights in the kitchen"));
+        assertFalse(e instanceof UnrecoverableInterpretationException);
+        assertTrue(Objects.requireNonNull(e.getMessage()).contains("different states"), e.getMessage());
+        assertTrue(eventPublisher.getCommandEvents().isEmpty());
+    }
+
+    @Test
+    public void increasesByTheSpokenAmount() throws InterpretationException {
+        GlinerHumanLanguageInterpreter interpreter = createReadyInterpreter(stubExtractor(
+                new ParsedUtterance(Intent.INCREASE, 0.90f, "Temperatur", "Wohnzimmer", "2 Grad", false)));
+
+        interpreter.interpret(Locale.GERMAN, "Mach die Temperatur im Wohnzimmer 2 Grad wärmer");
+        ItemCommandEvent event = singleCommandEvent();
+        assertEquals("IT_LivingRoom_Temp", event.getItemName());
+        assertEquals(QuantityType.valueOf("23.5 °C"), event.getItemCommand());
+    }
+
+    @Test
     public void answersStateQueryWithoutPostingCommands() throws InterpretationException {
         GlinerHumanLanguageInterpreter english = createReadyInterpreter(stubExtractor(
                 new ParsedUtterance(Intent.QUERY_STATE, 0.93f, "temperature", "living room", null, false)));

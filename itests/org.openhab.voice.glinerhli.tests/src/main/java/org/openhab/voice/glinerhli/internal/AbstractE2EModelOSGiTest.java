@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
@@ -35,6 +36,7 @@ import org.openhab.core.events.Event;
 import org.openhab.core.events.EventSubscriber;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemBuilderFactory;
 import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.types.Command;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
@@ -124,7 +126,7 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
                         && Files.isRegularFile(embeddingDir.resolve(defaults.embeddingModelRelPath)),
                 "Skipping real-model evaluation because models are absent in " + modelsDir.toAbsolutePath());
 
-        registerItems(DemoItems.load(unitProvider));
+        registerItems(DemoItems.load(Objects.requireNonNull(getService(ItemBuilderFactory.class))));
         registerService(new EventSubscriber() {
             @Override
             public Set<String> getSubscribedEventTypes() {

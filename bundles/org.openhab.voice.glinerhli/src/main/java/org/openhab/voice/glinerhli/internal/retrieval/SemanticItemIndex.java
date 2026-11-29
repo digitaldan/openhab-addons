@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -29,6 +31,7 @@ import javax.measure.Unit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
@@ -84,8 +87,14 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     private final SemanticTagRegistry semanticTagRegistry;
     private final ItemPermissionResolver itemPermissionResolver;
     private final TextEmbedder embedder;
+    /**
+     * Runs all index mutations; it must execute tasks sequentially, so that concurrent mutations cannot get lost or
+     * applied out of order. Without an executor, mutations are applied synchronously by the calling thread.
+     */
     private final @Nullable ExecutorService indexExecutor;
-    private final Locale indexLocale;
+    private final LocaleProvider localeProvider;
+    /** The locale of the indexed option labels. */
+    private volatile Locale indexLocale;
     private volatile ConcurrentHashMap<String, IndexedItem> index = new ConcurrentHashMap<>();
     private volatile boolean active = true;
     /**
@@ -95,12 +104,16 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     private final ReentrantReadWriteLock embedderLock = new ReentrantReadWriteLock();
     private final Runnable accessChangeListener = this::onItemAccessChanged;
     private final AtomicBoolean accessReconciliationPending = new AtomicBoolean();
+    private final AtomicBoolean localeRebuildPending = new AtomicBoolean();
 
     /**
+     * Holds the item name rather than the item, as the registry replaces the item instance on updates and the old
+     * instance no longer receives state updates.
+     *
      * @param groundingTokens target tokens excluding location tokens, i.e. the words that name what the item is
      * @param labelTokens label tokens excluding location tokens
      */
-    public record IndexedItem(Item item, String documentText, float[] embedding, Set<String> locationTokens,
+    private record IndexedItem(String itemName, String documentText, float[] embedding, Set<String> locationTokens,
             Set<String> targetTokens, Set<String> groundingTokens, Set<String> labelTokens) {
     }
 
@@ -109,36 +122,55 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     public SemanticItemIndex(ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
             ItemPermissionResolver itemPermissionResolver, TextEmbedder embedder,
-            @Nullable ExecutorService indexExecutor, Locale indexLocale) {
+            @Nullable ExecutorService indexExecutor, LocaleProvider localeProvider) {
         this.itemRegistry = itemRegistry;
         this.semanticTagRegistry = semanticTagRegistry;
         this.itemPermissionResolver = itemPermissionResolver;
         this.embedder = embedder;
         this.indexExecutor = indexExecutor;
-        this.indexLocale = indexLocale;
+        this.localeProvider = localeProvider;
+        this.indexLocale = localeProvider.getLocale();
     }
 
     /**
-     * Starts tracking item registry and item access changes and builds the index.
+     * Starts tracking item registry and item access changes and builds the index, waiting until it is built.
+     * <p>
+     * The listeners are registered first and the build is queued behind the changes they notify, so that no change
+     * between reading the registry and registering the listeners gets lost.
      */
     public void activate() {
         itemRegistry.addRegistryChangeListener(this);
         itemPermissionResolver.addItemAccessChangeListener(accessChangeListener);
-        rebuildIndex();
+        ExecutorService executor = this.indexExecutor;
+        if (executor == null) {
+            rebuildIndex();
+            return;
+        }
+        try {
+            executor.submit(this::rebuildIndex).get();
+        } catch (InterruptedException e) {
+            // Initialization was cancelled, the caller checks whether it is still current
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Failed to build the item index", e.getCause());
+        }
     }
 
     /**
-     * Performs an initial full rebuild of the index from all currently registered openHAB Items.
+     * Rebuilds the index from all currently registered openHAB Items, with the option labels in the current locale.
+     * Must only be called from the index executor, or directly if there is none.
      */
     public void rebuildIndex() {
+        Locale locale = localeProvider.getLocale();
         // Build a new index and swap it in, so concurrent searches never see a partially built index
         ConcurrentHashMap<String, IndexedItem> rebuilt = new ConcurrentHashMap<>();
         for (Item item : itemRegistry.getAll()) {
             if (!active) {
                 return;
             }
-            indexInto(rebuilt, item);
+            indexInto(rebuilt, item.getName(), locale);
         }
+        indexLocale = locale;
         index = rebuilt;
         logger.debug("Indexed {} openHAB items in SemanticItemIndex", rebuilt.size());
     }
@@ -307,6 +339,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         if (intent == null) {
             return List.of();
         }
+        rebuildOnLocaleChange();
         String rawLocation = parsed.location();
         String rawDevice = parsed.device();
         String targetPart = rawDevice != null && !rawDevice.isBlank() ? rawDevice.trim()
@@ -348,13 +381,19 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         String rawValue = parsed.value();
         boolean isColorValue = rawValue != null && !rawValue.isBlank()
                 && LanguageRegistry.forLocale(locale).parseColor(rawValue) != null;
-        QuantityType<?> valueQuantity = rawValue != null && intent == Intent.SET_VALUE
-                ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
-                : null;
+        // The value of a relative change is the amount, which must fit the item's unit just as an absolute value
+        QuantityType<?> valueQuantity = rawValue != null
+                && (intent == Intent.SET_VALUE || intent == Intent.INCREASE || intent == Intent.DECREASE)
+                        ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
+                        : null;
 
         List<Candidate> candidates = new ArrayList<>();
         for (IndexedItem indexed : index.values()) {
-            Item item = indexed.item();
+            Item item = itemRegistry.get(indexed.itemName());
+            if (item == null) {
+                // Removed, and the removal is still queued
+                continue;
+            }
             float targetEvidence = targetEvidence(queryTerms, indexed.groundingTokens());
             // A named location must be matched, by the item's location or its own name (e.g. "front door"), otherwise
             // an item elsewhere (or a group spanning all locations) would be controlled
@@ -404,7 +443,20 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
 
         if (parsed.isAllScope()) {
-            return resolveAllScopeMatches(candidates.stream().map(Candidate::scored).toList(), intent);
+            List<Candidate> matches = resolveAllScopeMatches(candidates);
+            if (intent == Intent.QUERY_STATE) {
+                // As for a single item, every matched item must explain the whole question, otherwise a general
+                // knowledge question such as "how warm are all the planets" would be answered with sensor values
+                for (Candidate match : matches) {
+                    List<String> unexplained = unexplainedTerms(queryTerms, match.itemTokens());
+                    if (!unexplained.isEmpty()) {
+                        logger.debug("Rejecting state query '{}' as {} does not explain {}", rawUtterance,
+                                match.scored().item().getName(), unexplained);
+                        return List.of();
+                    }
+                }
+            }
+            return matches.stream().map(Candidate::scored).toList();
         }
 
         Candidate best = selectLexicallyBest(candidates);
@@ -417,9 +469,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             // A state query must be about the item as a whole: in "how much electricity does a power plant produce" or
             // "how warm is the sun", words remain that the item does not explain, so the question is about something
             // else, e.g. general knowledge
-            List<String> unexplained = queryTerms.stream()
-                    .filter(term -> !term.actionWord() && !term.hitsAny(best.itemTokens())).map(QueryTerm::token)
-                    .toList();
+            List<String> unexplained = unexplainedTerms(queryTerms, best.itemTokens());
             if (!unexplained.isEmpty()) {
                 logger.debug("Rejecting state query '{}' as {} does not explain {}", rawUtterance,
                         best.scored().item().getName(), unexplained);
@@ -523,6 +573,21 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
+     * Returns the utterance words, other than action words, that the item does not explain. The plural and singular
+     * forms the tokenizer emits for a word count as one: "temperatures" is explained by a "Temperature" item.
+     */
+    private static List<String> unexplainedTerms(List<QueryTerm> queryTerms, Set<String> itemTokens) {
+        Set<String> explained = new HashSet<>();
+        for (QueryTerm term : queryTerms) {
+            if (term.actionWord() || term.hitsAny(itemTokens)) {
+                explained.add(term.token());
+            }
+        }
+        return queryTerms.stream().map(QueryTerm::token)
+                .filter(token -> !explained.contains(token) && !explained.contains(singular(token))).toList();
+    }
+
+    /**
      * Sums how well the utterance words that may name a device or property match the given item tokens.
      */
     private static float targetEvidence(List<QueryTerm> queryTerms, Set<String> itemTokens) {
@@ -566,58 +631,26 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         return tags.contains("Measurement") ? -1 : 0;
     }
 
-    private List<ScoredItem> resolveAllScopeMatches(List<ScoredItem> sortedCandidates, Intent intent) {
-        ScoredItem first = sortedCandidates.getFirst();
-        if (first.item() instanceof GroupItem groupItem && groupItem.getFunction() != null
+    /**
+     * Selects the items an "all" request applies to: a matched group with a group function on its own, otherwise all
+     * candidates scoring close to the best one. The matched items are commanded directly rather than through a common
+     * parent group, as such a group may contain more items, e.g. all lights of the house for "all kitchen lights".
+     */
+    private static List<Candidate> resolveAllScopeMatches(List<Candidate> sortedCandidates) {
+        Candidate first = sortedCandidates.getFirst();
+        if (first.scored().item() instanceof GroupItem groupItem && groupItem.getFunction() != null
                 && groupItem.getBaseItem() != null) {
             return List.of(first);
         }
 
-        float topScore = first.score();
-        float cutoff = topScore - ALL_SCOPE_SIMILARITY_MARGIN;
-
-        List<ScoredItem> withinMargin = new ArrayList<>();
-        for (ScoredItem candidate : sortedCandidates) {
-            if (candidate.score() >= cutoff) {
-                withinMargin.add(candidate);
-            } else {
+        float cutoff = first.scored().score() - ALL_SCOPE_SIMILARITY_MARGIN;
+        List<Candidate> withinMargin = new ArrayList<>();
+        for (Candidate candidate : sortedCandidates) {
+            if (candidate.scored().score() < cutoff) {
                 break;
             }
+            withinMargin.add(candidate);
         }
-
-        if (withinMargin.size() <= 1) {
-            return withinMargin;
-        }
-
-        // Check if all matched leaf items share a single parent GroupItem with a GroupFunction and compatible base type
-        Set<String> commonGroups = null;
-        for (ScoredItem match : withinMargin) {
-            if (match.item() instanceof GroupItem) {
-                commonGroups = null;
-                break;
-            }
-            Set<String> groups = new HashSet<>(match.item().getGroupNames());
-            if (commonGroups == null) {
-                commonGroups = groups;
-            } else {
-                commonGroups.retainAll(groups);
-            }
-        }
-
-        if (commonGroups != null) {
-            for (String groupName : commonGroups) {
-                Item groupCandidate = itemRegistry.get(groupName);
-                if (groupCandidate instanceof GroupItem groupItem && groupItem.getFunction() != null
-                        && groupItem.getBaseItem() != null && isAccessible(groupItem)
-                        && isIntentCompatible(intent, groupItem)) {
-                    IndexedItem indexedGroup = index.get(groupItem.getName());
-                    String doc = indexedGroup != null ? indexedGroup.documentText()
-                            : serializeItem(groupItem, itemRegistry, semanticTagRegistry, indexLocale);
-                    return List.of(new ScoredItem(groupItem, topScore, doc));
-                }
-            }
-        }
-
         return withinMargin;
     }
 
@@ -725,27 +758,32 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         return itemPermissionResolver.isAccessible(item);
     }
 
-    private void indexSingleItem(Item item) {
-        indexInto(index, item);
+    private void indexSingleItem(String itemName) {
+        indexInto(index, itemName, indexLocale);
     }
 
     /**
-     * Indexes the item, or removes it from the index if it is not indexable (anymore), e.g. because it has become
-     * inaccessible.
+     * Indexes the item currently registered under the given name, or removes it from the index if it is not
+     * registered or not indexable (anymore), e.g. because it has become inaccessible. The item is looked up when the
+     * queued task runs rather than taken from the change notification, so an outdated instance is never indexed.
      */
-    private void indexInto(ConcurrentHashMap<String, IndexedItem> target, Item item) {
+    private void indexInto(ConcurrentHashMap<String, IndexedItem> target, String itemName, Locale locale) {
         if (!active) {
+            return;
+        }
+        Item item = itemRegistry.get(itemName);
+        if (item == null) {
+            target.remove(itemName);
             return;
         }
         String label = item.getLabel();
         if (label == null || label.isBlank()) {
-            logger.debug("Not indexing item '{}' as it has no label", item.getName());
-            target.remove(item.getName());
+            logger.debug("Not indexing item '{}' as it has no label", itemName);
+            target.remove(itemName);
             return;
         }
-        // Asynchronous reindexing may complete after the item was removed
-        if (!isIndexable(item) || itemRegistry.get(item.getName()) == null) {
-            target.remove(item.getName());
+        if (!isIndexable(item)) {
+            target.remove(itemName);
             return;
         }
         embedderLock.readLock().lock();
@@ -753,7 +791,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (!active) {
                 return;
             }
-            ItemDocument document = describeItem(item, itemRegistry, semanticTagRegistry, indexLocale);
+            ItemDocument document = describeItem(item, itemRegistry, semanticTagRegistry, locale);
             String docText = document.text();
             String title = label.trim();
             float[] embedding = embedder.embedDocument(title, docText);
@@ -764,7 +802,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             Set<String> labelTokens = new HashSet<>();
             tokenizeInto(null, title, labelTokens);
             labelTokens.removeAll(locationTokens);
-            target.put(item.getName(), new IndexedItem(item, docText, embedding, locationTokens, targetTokens,
+            target.put(itemName, new IndexedItem(itemName, docText, embedding, locationTokens, targetTokens,
                     Set.copyOf(groundingTokens), Set.copyOf(labelTokens)));
         } catch (RuntimeException e) {
             // Do not keep a stale entry for an item that could not be reindexed
@@ -794,7 +832,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (item == null) {
                 index.remove(itemName);
             } else if (isBelowGroup(item, groupName)) {
-                indexSingleItem(item);
+                indexSingleItem(itemName);
             }
         }
     }
@@ -828,7 +866,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 return;
             }
             if (index.containsKey(item.getName()) != isIndexable(item)) {
-                indexSingleItem(item);
+                indexSingleItem(item.getName());
             }
         }
     }
@@ -843,17 +881,38 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
     }
 
+    /**
+     * Rebuilds the index when the system locale has changed, as the option labels are indexed in that locale. The
+     * {@link LocaleProvider} does not notify changes, so this is checked on each search.
+     */
+    private void rebuildOnLocaleChange() {
+        if (!localeProvider.getLocale().equals(indexLocale) && localeRebuildPending.compareAndSet(false, true)) {
+            dispatchAsync(() -> {
+                try {
+                    rebuildIndex();
+                } finally {
+                    localeRebuildPending.set(false);
+                }
+            });
+        }
+    }
+
     private void dispatchAsync(Runnable task) {
         if (!active) {
             return;
         }
         ExecutorService executor = this.indexExecutor;
         if (executor != null) {
-            executor.execute(() -> {
-                if (active) {
-                    task.run();
-                }
-            });
+            try {
+                executor.execute(() -> {
+                    if (active) {
+                        task.run();
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                // The executor is shut down on deactivation, which may race a registry notification
+                logger.debug("Dropping index update as the index executor is shut down");
+            }
         } else {
             task.run();
         }
@@ -862,7 +921,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     @Override
     public void added(Item element) {
         dispatchAsync(() -> {
-            indexSingleItem(element);
+            indexSingleItem(element.getName());
             if (isSemanticGroup(element)) {
                 reindexItemsBelow(element.getName());
             }
@@ -871,17 +930,20 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     @Override
     public void removed(Item element) {
-        index.remove(element.getName());
-        if (isSemanticGroup(element)) {
-            // The members stay indexed, but their documents must no longer name the removed group
-            dispatchAsync(() -> reindexItemsBelow(element.getName()));
-        }
+        // Queued like all mutations, so that an indexing task queued before cannot add the item again
+        dispatchAsync(() -> {
+            index.remove(element.getName());
+            if (isSemanticGroup(element)) {
+                // The members stay indexed, but their documents must no longer name the removed group
+                reindexItemsBelow(element.getName());
+            }
+        });
     }
 
     @Override
     public void updated(Item oldElement, Item element) {
         dispatchAsync(() -> {
-            indexSingleItem(element);
+            indexSingleItem(element.getName());
             // A group that is no longer semantic must be removed from its members' documents as well
             if (isSemanticGroup(oldElement) || isSemanticGroup(element)) {
                 reindexItemsBelow(element.getName());
@@ -970,6 +1032,10 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 target.add(lower.substring(0, lower.length() - 1));
             }
         }
+    }
+
+    private static String singular(String token) {
+        return token.length() > 3 && token.endsWith("s") ? token.substring(0, token.length() - 1) : token;
     }
 
     private static Set<String> union(Set<String> first, Set<String> second) {

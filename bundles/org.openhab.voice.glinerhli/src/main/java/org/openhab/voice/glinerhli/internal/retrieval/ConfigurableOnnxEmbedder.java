@@ -426,12 +426,13 @@ public class ConfigurableOnnxEmbedder implements TextEmbedder, AutoCloseable {
     }
 
     /**
-     * Applies Matryoshka truncation to {@code Math.min(targetDimension, vector.length)} and L2-normalizes the result.
+     * Applies Matryoshka truncation to {@code Math.min(targetDimension, vector.length)}, or keeps the full vector if
+     * {@code targetDimension} is not positive, and L2-normalizes the result.
      * Normalizing after truncation keeps unit length, so dot products remain cosine similarities; a zero vector is
      * left unchanged instead of dividing by zero.
      */
     static float[] truncateAndNormalize(float[] vector, int targetDimension) {
-        int dim = Math.clamp(targetDimension, 1, vector.length);
+        int dim = targetDimension > 0 ? Math.min(targetDimension, vector.length) : vector.length;
         float[] truncated = new float[dim];
         double normSq = 0.0;
         for (int i = 0; i < dim; i++) {

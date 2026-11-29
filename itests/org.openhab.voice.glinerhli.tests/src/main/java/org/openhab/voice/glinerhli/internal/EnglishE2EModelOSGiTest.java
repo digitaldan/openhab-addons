@@ -205,6 +205,10 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("How much energy does the sun produce?"), //
                 reject("What is the humidity in the Amazon rainforest?"), //
                 reject("How fast is the wind on Jupiter?"), //
+                // General knowledge with an "all" quantifier
+                reject("How warm are all the planets?"), //
+                reject("How much power do all power plants produce?"), //
+                reject("What is the humidity of all clouds?"), //
                 // Devices or content that do not exist
                 reject("Turn on the TV"), //
                 reject("Turn on the TV in the bedroom"), //

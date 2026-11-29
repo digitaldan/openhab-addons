@@ -196,7 +196,10 @@ public class GlinerIntentExtractor implements IntentExtractor {
 
     @Override
     public ParsedUtterance parse(Locale locale, String text, float confidenceThreshold) {
-        List<WordSpan> words = splitWords(text);
+        // Words without tokens (e.g. a stray zero-width character) have no position in the prompt, so they are dropped
+        // to keep the word indices of the entity spans aligned with the prompt words
+        List<WordSpan> words = splitWords(text).stream()
+                .filter(word -> tokenizer.encode(word.lowerText(), false, false).getIds().length > 0).toList();
         // A single word cannot name both an action and its target; the exported boundary head also fails to broadcast
         // its span tensors for single-word input
         if (words.size() < MIN_WORDS) {
@@ -312,7 +315,6 @@ public class GlinerIntentExtractor implements IntentExtractor {
                         FloatBuffer.wrap(encoded.markerStates().get(schemaIndex)),
                         new long[] { 1, nLabels, encoded.hiddenSize() });
                 OnnxTensor queryMaskTensor = OnnxTensor.createTensor(environment, queryMask)) {
-
             Map<String, OnnxTensor> feeds = Map.of("token_states", tokenTensor, "text_mask", textMaskTensor,
                     "query_states", queryTensor, "query_mask", queryMaskTensor);
 
@@ -447,9 +449,13 @@ public class GlinerIntentExtractor implements IntentExtractor {
         return states;
     }
 
+    // TODO: Add missing Javadoc for schemas
     /**
      * Builds the GLiNER 2 input: the task schemas separated by {@code [SEP_STRUCT]}, then {@code [SEP_TEXT]} and the
      * lowercased text words.
+     *
+     * @param words the text words, each of which must encode to at least one token, as the word indices of the
+     *            entity spans refer to this list
      */
     EncodedPrompt buildPrompt(List<Schema> schemas, List<WordSpan> words) {
         List<Long> ids = new ArrayList<>();
@@ -466,9 +472,6 @@ public class GlinerIntentExtractor implements IntentExtractor {
         List<Integer> wordPositions = new ArrayList<>(words.size());
         for (WordSpan word : words) {
             long[] wordIds = tokenizer.encode(word.lowerText(), false, false).getIds();
-            if (wordIds.length == 0) {
-                continue;
-            }
             if (ids.size() + wordIds.length + 1 > MAX_SEQUENCE_LENGTH) {
                 break;
             }

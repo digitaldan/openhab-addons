@@ -222,6 +222,63 @@ class CommandMapperTest {
     }
 
     @Test
+    void adjustsNumberTemperatureBySpokenAmount() throws InterpretationException {
+        NumberItem thermostat = new NumberItem("Number:Temperature", "LivingRoomTemp", unitProvider);
+        thermostat.setLabel("Living Room Temperature");
+        thermostat.setState(QuantityType.valueOf("21.5 °C"));
+
+        assertEquals(QuantityType.valueOf("26.5 °C"),
+                mapper.mapCommand(new ParsedUtterance(Intent.INCREASE, 0.9f, "Heizung", null, "5 Grad", false),
+                        thermostat, Locale.GERMAN));
+        assertEquals(QuantityType.valueOf("19.5 °C"),
+                mapper.mapCommand(new ParsedUtterance(Intent.DECREASE, 0.9f, "heating", null, "2 degrees", false),
+                        thermostat, Locale.ENGLISH));
+        // A difference of 9 °F is a difference of 5 °C, not the absolute temperature of 9 °F
+        QuantityType<?> fahrenheitDelta = (QuantityType<?>) mapper.mapCommand(
+                new ParsedUtterance(Intent.INCREASE, 0.9f, "heating", null, "9 degrees fahrenheit", false), thermostat,
+                Locale.ENGLISH);
+        assertEquals(SIUnits.CELSIUS, fahrenheitDelta.getUnit());
+        assertEquals(26.5, fahrenheitDelta.doubleValue(), 0.001);
+        // A value without a number is no amount, so the default step applies
+        assertEquals(QuantityType.valueOf("22.5 °C"),
+                mapper.mapCommand(new ParsedUtterance(Intent.INCREASE, 0.9f, "heating", null, "a bit", false),
+                        thermostat, Locale.ENGLISH));
+        for (String invalid : List.of("5 kWh", "-2 °C")) {
+            assertThrows(InterpretationException.class,
+                    () -> mapper.mapCommand(new ParsedUtterance(Intent.INCREASE, 0.9f, "heating", null, invalid, false),
+                            thermostat, Locale.ENGLISH),
+                    invalid);
+        }
+    }
+
+    @Test
+    void adjustsDimmerAndRollershutterBySpokenPercentage() throws InterpretationException {
+        DimmerItem dimmer = new DimmerItem("LivingRoomLight");
+        assertThrows(InterpretationException.class,
+                () -> mapper.mapCommand(new ParsedUtterance(Intent.INCREASE, 0.9f, "light", null, "20 %", false),
+                        dimmer, Locale.ENGLISH),
+                "An amount cannot be applied to an unknown state");
+        dimmer.setState(new PercentType(30));
+        assertEquals(new PercentType(50), mapper.mapCommand(
+                new ParsedUtterance(Intent.INCREASE, 0.9f, "light", null, "20 %", false), dimmer, Locale.ENGLISH));
+        assertEquals(new PercentType(10), mapper.mapCommand(
+                new ParsedUtterance(Intent.DECREASE, 0.9f, "Licht", null, "20 Prozent", false), dimmer, Locale.GERMAN));
+        assertEquals(PercentType.ZERO, mapper.mapCommand(
+                new ParsedUtterance(Intent.DECREASE, 0.9f, "light", null, "50 %", false), dimmer, Locale.ENGLISH));
+        assertThrows(InterpretationException.class,
+                () -> mapper.mapCommand(new ParsedUtterance(Intent.INCREASE, 0.9f, "light", null, "2700 K", false),
+                        dimmer, Locale.ENGLISH));
+
+        // Raising a rollershutter lowers its percentage
+        RollershutterItem shutter = new RollershutterItem("LivingRoomShutter");
+        shutter.setState(new PercentType(50));
+        assertEquals(new PercentType(30), mapper.mapCommand(
+                new ParsedUtterance(Intent.INCREASE, 0.9f, "shutter", null, "20 %", false), shutter, Locale.ENGLISH));
+        assertEquals(new PercentType(70), mapper.mapCommand(
+                new ParsedUtterance(Intent.DECREASE, 0.9f, "shutter", null, "20 %", false), shutter, Locale.ENGLISH));
+    }
+
+    @Test
     void mapsColorNamesInEnglishAndGerman() throws InterpretationException {
         ColorItem colorItem = new ColorItem("MoodLight");
 
@@ -249,8 +306,9 @@ class CommandMapperTest {
 
         assertEquals(new PercentType(100), mapper.mapCommand(
                 new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Licht", null, "hell", false), sceneLight, Locale.GERMAN));
-        assertEquals(new PercentType(20), mapper.mapCommand(
-                new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Licht", null, "nACHtliCHt", false), sceneLight, Locale.GERMAN));
+        assertEquals(new PercentType(20),
+                mapper.mapCommand(new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Licht", null, "nACHtliCHt", false),
+                        sceneLight, Locale.GERMAN));
 
         StringItem modeItem = spy(new StringItem("HeatingMode"));
         var stateDesc = StateDescriptionFragmentBuilder.create()
@@ -261,9 +319,8 @@ class CommandMapperTest {
         assertEquals(new StringType("ECO"),
                 mapper.mapCommand(new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Modus", null, "sparmodus", false),
                         modeItem, Locale.GERMAN));
-        assertEquals(new StringType("COMFORT"),
-                mapper.mapCommand(new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Modus", null, "komfort", false),
-                        modeItem, Locale.GERMAN));
+        assertEquals(new StringType("COMFORT"), mapper.mapCommand(
+                new ParsedUtterance(Intent.SET_VALUE, 0.9f, "Modus", null, "komfort", false), modeItem, Locale.GERMAN));
     }
 
     @Test

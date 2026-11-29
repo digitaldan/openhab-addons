@@ -18,6 +18,7 @@ import static org.openhab.voice.glinerhli.internal.GlinerHliConstants.*;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -97,6 +98,11 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
             Duration.ofMinutes(15), Duration.ofMinutes(60));
 
     private final ScheduledExecutorService scheduler = ThreadPoolManager.getScheduledPool("voice-glinerhli");
+    /**
+     * Runs all index updates one after another, so that they apply in the order of the registry changes. Absent
+     * when the engines are injected for testing, where the index updates synchronously.
+     */
+    private final @Nullable ScheduledExecutorService indexExecutor;
     private final ItemRegistry itemRegistry;
     private final EventPublisher eventPublisher;
     private final SemanticTagRegistry semanticTagRegistry;
@@ -139,6 +145,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         this.i18n = new I18nSupport(translationProvider, bundleContext.getBundle());
         this.commandMapper = new CommandMapper(this.i18n);
         this.modelManager = new ModelManager(httpClientFactory.getCommonHttpClient());
+        this.indexExecutor = ThreadPoolManager.getPoolBasedSequentialScheduledExecutorService("voice-glinerhli-index",
+                "voice-glinerhli-index");
 
         GlinerHliConfiguration parsed = parseConfiguration(properties);
         this.config = parsed;
@@ -163,11 +171,12 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         this.i18n = i18n;
         this.commandMapper = new CommandMapper(this.i18n);
         this.modelManager = null;
+        this.indexExecutor = null;
         this.config = config;
 
         if (intentExtractor != null && embedder != null) {
             SemanticItemIndex itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry,
-                    itemPermissionResolver, embedder, null, localeProvider.getLocale());
+                    itemPermissionResolver, embedder, null, localeProvider);
             itemIndex.activate();
             this.activeEngines = new EngineBundle(intentExtractor, embedder, itemIndex);
             this.lifecycleState = LifecycleState.READY;
@@ -194,6 +203,10 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         cancelInitFuture();
         EngineBundle toClose = swapActiveEngines(null, LifecycleState.FAILED, "Service deactivated");
         closeEngines(toClose);
+        ScheduledExecutorService executor = this.indexExecutor;
+        if (executor != null) {
+            executor.shutdownNow();
+        }
     }
 
     @Override
@@ -240,8 +253,61 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
     }
 
     private String interpretSupported(Locale locale, String text) throws InterpretationException {
-
         GlinerHliConfiguration currentConfig = this.config;
+        float similarityThreshold = (float) currentConfig.similarityThreshold;
+        // Only inference and retrieval need the engines; mapping and posting run without holding the lock, so that
+        // reconfiguration and deactivation do not wait for framework calls
+        Retrieval retrieval = retrieve(locale, text, currentConfig);
+        ParsedUtterance parsed = retrieval.parsed();
+        List<SemanticItemIndex.ScoredItem> matches = retrieval.matches();
+        List<Item> targetItems = parsed.isAllScope()
+                ? matches.stream().filter(m -> m.score() >= similarityThreshold).map(SemanticItemIndex.ScoredItem::item)
+                        .toList()
+                : List.of(matches.getFirst().item());
+
+        // Stage 3a: State Query
+        if (parsed.intent() == Intent.QUERY_STATE) {
+            ZoneId zoneId = timeZoneProvider.getTimeZone();
+            return targetItems.stream().map(item -> commandMapper.formatStateResponse(item, locale, zoneId))
+                    .collect(Collectors.joining(" "));
+        }
+
+        // Stage 3b: Control Command Resolution & Dispatch
+        // Resolve all commands before posting any, so a failure does not leave an "all" request half-executed
+        Map<Item, Command> commands = new LinkedHashMap<>();
+        for (Item item : targetItems) {
+            validateWritePermission(item, locale);
+            commands.put(item, commandMapper.mapCommand(parsed, item, locale));
+        }
+        if (commands.isEmpty()) {
+            throw new InterpretationException(
+                    i18n.getText(locale, "glinerhli.error.no_command_executed", "No command could be executed."));
+        }
+        Map<Command, List<Item>> itemsByCommand = new LinkedHashMap<>();
+        commands.forEach((item, command) -> itemsByCommand.computeIfAbsent(command, c -> new ArrayList<>()).add(item));
+        // Toggling items in different states would switch some on and others off, which is rarely what is meant
+        if (parsed.intent() == Intent.TOGGLE && itemsByCommand.size() > 1) {
+            String names = commands.keySet().stream().map(CommandMapper::displayName).collect(Collectors.joining(", "));
+            throw new InterpretationException(i18n.getText(locale, "glinerhli.error.toggle_mixed_states",
+                    "Cannot toggle {0} together because they are in different states.", names));
+        }
+        commands.forEach((item, command) -> eventPublisher
+                .post(ItemEventFactory.createCommandEvent(item.getName(), command, VOICE_SOURCE)));
+        return itemsByCommand.entrySet().stream()
+                .map(entry -> commandMapper.formatCommandConfirmation(entry.getValue(), entry.getKey(), locale))
+                .collect(Collectors.joining(" "));
+    }
+
+    private record Retrieval(ParsedUtterance parsed, List<SemanticItemIndex.ScoredItem> matches) {
+    }
+
+    /**
+     * Runs Stage 1 (intent and slot extraction) and Stage 2 (item retrieval) on the active engines.
+     *
+     * @return the parsed utterance and at least one match above the similarity threshold
+     */
+    private Retrieval retrieve(Locale locale, String text, GlinerHliConfiguration currentConfig)
+            throws InterpretationException {
         engineLock.readLock().lock();
         try {
             LifecycleState state = this.lifecycleState;
@@ -276,43 +342,11 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
                 logger.debug("Stage 2 candidates for '{}': {}", text, matches.stream()
                         .map(m -> String.format(Locale.ROOT, "%s=%.3f", m.item().getName(), m.score())).toList());
             }
-            float similarityThreshold = (float) currentConfig.similarityThreshold;
-            if (matches.isEmpty() || matches.getFirst().score() < similarityThreshold) {
+            if (matches.isEmpty() || matches.getFirst().score() < (float) currentConfig.similarityThreshold) {
                 throw new InterpretationException(i18n.getText(locale, "glinerhli.error.no_matching_item",
                         "I could not find a matching device or sensor."));
             }
-
-            List<Item> targetItems = parsed.isAllScope()
-                    ? matches.stream().filter(m -> m.score() >= similarityThreshold)
-                            .map(SemanticItemIndex.ScoredItem::item).toList()
-                    : List.of(matches.getFirst().item());
-
-            // Stage 3a: State Query
-            if (parsed.intent() == Intent.QUERY_STATE) {
-                ZoneId zoneId = timeZoneProvider.getTimeZone();
-                return targetItems.stream().map(item -> commandMapper.formatStateResponse(item, locale, zoneId))
-                        .collect(Collectors.joining(" "));
-            }
-
-            // Stage 3b: Control Command Resolution & Dispatch
-            // Resolve all commands before posting any, so a failure does not leave an "all" request half-executed
-            Map<Item, Command> commands = new LinkedHashMap<>();
-            for (Item item : targetItems) {
-                validateWritePermission(item, locale);
-                commands.put(item, commandMapper.mapCommand(parsed, item, locale));
-            }
-            if (commands.isEmpty()) {
-                throw new InterpretationException(
-                        i18n.getText(locale, "glinerhli.error.no_command_executed", "No command could be executed."));
-            }
-            Command lastCommand = null;
-            for (Map.Entry<Item, Command> entry : commands.entrySet()) {
-                eventPublisher.post(
-                        ItemEventFactory.createCommandEvent(entry.getKey().getName(), entry.getValue(), VOICE_SOURCE));
-                lastCommand = entry.getValue();
-            }
-            return commandMapper.formatCommandConfirmation(List.copyOf(commands.keySet()),
-                    Objects.requireNonNull(lastCommand), locale);
+            return new Retrieval(parsed, matches);
         } finally {
             engineLock.readLock().unlock();
         }
@@ -407,7 +441,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
             }
 
             itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry, itemPermissionResolver, embedder,
-                    scheduler, localeProvider.getLocale());
+                    indexExecutor, localeProvider);
             itemIndex.activate();
 
             EngineBundle bundle = new EngineBundle(intentExtractor, embedder, itemIndex);
