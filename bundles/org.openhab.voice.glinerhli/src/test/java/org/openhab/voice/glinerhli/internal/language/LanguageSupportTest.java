@@ -44,6 +44,8 @@ class LanguageSupportTest {
         assertTrue(german.isQuestion("Ist das Fenster offen"));
         assertFalse(german.isQuestion("Es ist zu dunkel in der Küche"));
         assertFalse(german.isQuestion("Mir ist kalt"));
+        assertTrue(german.isQuestion("Ist es im Büro warm"));
+        assertFalse(german.isQuestion("Im Büro ist es zu warm"));
     }
 
     @Test

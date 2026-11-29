@@ -55,7 +55,7 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
 
     public GermanLanguageSupport() {
         super(Locale.GERMAN, Map.ofEntries( //
-                entry(Intent.QUERY_STATE, keywords("wie|status|ob|ist\\s+es|welche|welcher|welches")), //
+                entry(Intent.QUERY_STATE, keywords("wie|status|ob|welche|welcher|welches")), //
                 entry(Intent.SET_VALUE, keywords("stell\\w*|setz\\w*|änder\\w*|aender\\w*|mach\\w*|schalt\\w*")), //
                 entry(Intent.INCREASE,
                         keywords("heller|wärmer|waermer|lauter|hoch|hinauf|herauf|höher|hoeher|erhöh\\w*|erhoeh\\w*")), //
