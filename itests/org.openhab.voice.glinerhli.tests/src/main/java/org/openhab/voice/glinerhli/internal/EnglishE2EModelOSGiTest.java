@@ -36,6 +36,11 @@ import org.openhab.core.library.types.UpDownType;
 public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
 
     @Override
+    protected String readinessQuery() {
+        return "What is the humidity?";
+    }
+
+    @Override
     protected Locale locale() {
         return Locale.ENGLISH;
     }

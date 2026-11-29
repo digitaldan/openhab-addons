@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import java.util.Hashtable;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +50,8 @@ public abstract class AbstractGlinerHliOSGiTest extends JavaOSGiTest {
     protected @NonNullByDefault({}) ItemPermissionResolver permissionResolver;
     protected @NonNullByDefault({}) I18nSupport i18n;
     protected @NonNullByDefault({}) RecordingEventPublisher eventPublisher;
+    /** The system locale of interpreters created by {@link #createInterpreter}. */
+    protected final AtomicReference<Locale> systemLocale = new AtomicReference<>(Locale.ENGLISH);
 
     @BeforeEach
     public void setUpServices() {
@@ -79,7 +82,7 @@ public abstract class AbstractGlinerHliOSGiTest extends JavaOSGiTest {
     protected GlinerHumanLanguageInterpreter createInterpreter(IntentExtractor extractor, TextEmbedder embedder,
             GlinerHliConfiguration config) {
         return new GlinerHumanLanguageInterpreter(itemRegistry, eventPublisher, semanticTagRegistry, permissionResolver,
-                localeProvider, timeZoneProvider, i18n, config, extractor, embedder);
+                systemLocale::get, timeZoneProvider, i18n, config, extractor, embedder);
     }
 
     protected static IntentExtractor stubExtractor(ParsedUtterance result) {

@@ -18,6 +18,7 @@ import static org.openhab.voice.glinerhli.internal.GlinerHliConstants.SERVICE_PI
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventSubscriber;
+import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemBuilderFactory;
@@ -105,9 +107,17 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
      */
     protected abstract List<RejectCase> rejectCases();
 
+    /**
+     * @return a state query in {@link #locale()} that succeeds once the models are loaded
+     */
+    protected abstract String readinessQuery();
+
+    private static final String I18N_PID = "org.openhab.i18n";
+
     private final Logger logger = LoggerFactory.getLogger(getClass());
     private final List<ItemCommandEvent> commandEvents = new CopyOnWriteArrayList<>();
     private @Nullable Configuration configuration;
+    private @Nullable Configuration i18nConfiguration;
 
     @BeforeEach
     public void setUp() throws IOException {
@@ -143,6 +153,14 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
 
         ConfigurationAdmin configurationAdmin = getService(ConfigurationAdmin.class);
         assertNotNull(configurationAdmin);
+        // The interpreter only supports the language of the system locale, in which it indexes the items
+        Configuration i18nConfig = configurationAdmin.getConfiguration(I18N_PID, null);
+        Hashtable<String, Object> i18nProperties = new Hashtable<>();
+        i18nProperties.put("language", locale().getLanguage());
+        i18nConfig.update(i18nProperties);
+        i18nConfiguration = i18nConfig;
+        LocaleProvider localeProvider = Objects.requireNonNull(getService(LocaleProvider.class));
+        waitForAssert(() -> assertEquals(locale().getLanguage(), localeProvider.getLocale().getLanguage()));
         Configuration config = configurationAdmin.getConfiguration(SERVICE_PID, null);
         Hashtable<String, Object> properties = new Hashtable<>();
         properties.put("modelBasePath", modelsDir.toAbsolutePath().toString());
@@ -162,6 +180,10 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
         if (config != null) {
             config.delete();
         }
+        Configuration i18nConfig = i18nConfiguration;
+        if (i18nConfig != null) {
+            i18nConfig.delete();
+        }
     }
 
     @Test
@@ -170,7 +192,7 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
                 GlinerHumanLanguageInterpreter.class);
         assertNotNull(interpreter);
         // The component reloads its models asynchronously after the configuration update
-        waitForAssert(() -> assertDoesNotThrow(() -> interpreter.interpret(Locale.ENGLISH, "What is the humidity?")),
+        waitForAssert(() -> assertDoesNotThrow(() -> interpreter.interpret(locale(), readinessQuery())),
                 MODEL_LOAD_TIMEOUT_MS, 1000);
 
         StringBuilder report = new StringBuilder();
@@ -200,6 +222,10 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
         boolean received = waitFor(() -> commandEvents.stream().anyMatch(e -> isExpected(e, tc)),
                 COMMAND_EVENT_TIMEOUT_MS, 50);
         Set<String> allowedItems = allowedTargets(tc.expectedItem());
+        // The runtime forwards a group command to the members asynchronously; wait for all of them, otherwise they
+        // arrive during the next case and are counted as its unexpected commands
+        received = received && waitFor(() -> commandEvents.stream().map(ItemCommandEvent::getItemName)
+                .collect(Collectors.toSet()).containsAll(allowedItems), COMMAND_EVENT_TIMEOUT_MS, 50);
         List<String> unexpected = commandEvents.stream().filter(e -> !allowedItems.contains(e.getItemName()))
                 .map(e -> e.getItemName() + "=" + e.getItemCommand()).toList();
         if (!received || !unexpected.isEmpty()) {
@@ -241,15 +267,23 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
     }
 
     /**
-     * Commands sent to a group may be forwarded to its members by the runtime.
+     * Returns the item and, for a group, all items the runtime forwards its command to: its members and, recursively,
+     * the members of member groups.
      */
     private Set<String> allowedTargets(String itemName) {
-        Item item = itemRegistry.get(itemName);
+        Set<String> names = new HashSet<>();
+        collectTargets(itemRegistry.get(itemName), names);
+        names.add(itemName);
+        return names;
+    }
+
+    private static void collectTargets(@Nullable Item item, Set<String> names) {
         if (item instanceof GroupItem group) {
-            Set<String> names = group.getAllMembers().stream().map(Item::getName).collect(Collectors.toSet());
-            names.add(itemName);
-            return names;
+            for (Item member : group.getMembers()) {
+                if (names.add(member.getName())) {
+                    collectTargets(member, names);
+                }
+            }
         }
-        return Set.of(itemName);
     }
 }

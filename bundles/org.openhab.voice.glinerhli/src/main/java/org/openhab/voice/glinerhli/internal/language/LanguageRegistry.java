@@ -15,7 +15,6 @@ package org.openhab.voice.glinerhli.internal.language;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -33,14 +32,16 @@ public final class LanguageRegistry {
     private static final Map<String, LanguageSupport> BY_LANGUAGE = LANGUAGES.stream().collect(
             Collectors.toUnmodifiableMap(lang -> lang.locale().getLanguage().toLowerCase(Locale.ROOT), lang -> lang));
     private static final LanguageSupport DEFAULT_LANGUAGE = BY_LANGUAGE.getOrDefault("en", LANGUAGES.getFirst());
-    private static final Set<Locale> SUPPORTED_LOCALES = LANGUAGES.stream().map(LanguageSupport::locale)
-            .collect(Collectors.toUnmodifiableSet());
 
     private LanguageRegistry() {
     }
 
-    public static Set<Locale> supportedLocales() {
-        return SUPPORTED_LOCALES;
+    /**
+     * Returns the locale to interpret and index in for the given system locale: the system locale if it is supported,
+     * otherwise English.
+     */
+    public static Locale effectiveLocale(Locale systemLocale) {
+        return isSupported(systemLocale) ? systemLocale : Locale.ENGLISH;
     }
 
     public static boolean isSupported(Locale locale) {

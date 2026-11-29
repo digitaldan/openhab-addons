@@ -224,9 +224,32 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         return null;
     }
 
+    /**
+     * Returns the language the items are indexed in: that of the system locale if it is supported, otherwise English.
+     */
     @Override
     public Set<Locale> getSupportedLocales() {
-        return LanguageRegistry.supportedLocales();
+        return Set.of(indexedLanguage());
+    }
+
+    /**
+     * Returns the language of the indexed items, or before the index is available, the language it will be built in.
+     */
+    private Locale indexedLanguage() {
+        Locale locale;
+        engineLock.readLock().lock();
+        try {
+            EngineBundle engines = this.activeEngines;
+            if (engines != null) {
+                engines.itemIndex().checkLocale();
+                locale = engines.itemIndex().locale();
+            } else {
+                locale = LanguageRegistry.effectiveLocale(localeProvider.getLocale());
+            }
+        } finally {
+            engineLock.readLock().unlock();
+        }
+        return Locale.of(locale.getLanguage());
     }
 
     @Override
@@ -239,7 +262,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         if (text.isBlank()) {
             throw new InterpretationException(i18n.getText(locale, "glinerhli.error.empty_input", "Empty input."));
         }
-        if (!LanguageRegistry.isSupported(locale)) {
+        Locale language = indexedLanguage();
+        if (!language.getLanguage().equals(locale.getLanguage())) {
             throw new InterpretationException(
                     i18n.getText(locale, "glinerhli.error.unsupported_language", "This language is not supported."));
         }

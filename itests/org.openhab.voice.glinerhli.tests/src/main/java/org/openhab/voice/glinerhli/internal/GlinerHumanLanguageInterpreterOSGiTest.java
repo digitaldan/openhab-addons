@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -182,6 +183,7 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
 
     @Test
     public void executesGermanSetTemperatureAndCommandOption() throws InterpretationException {
+        systemLocale.set(Locale.GERMAN);
         GlinerHumanLanguageInterpreter tempInterpreter = createReadyInterpreter(stubExtractor(
                 new ParsedUtterance(Intent.SET_VALUE, 0.90f, "Temperatur", "Wohnzimmer", "21,5 Grad", false)));
         String tempResponse = tempInterpreter.interpret(Locale.GERMAN,
@@ -233,6 +235,7 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
 
     @Test
     public void increasesByTheSpokenAmount() throws InterpretationException {
+        systemLocale.set(Locale.GERMAN);
         GlinerHumanLanguageInterpreter interpreter = createReadyInterpreter(stubExtractor(
                 new ParsedUtterance(Intent.INCREASE, 0.90f, "Temperatur", "Wohnzimmer", "2 Grad", false)));
 
@@ -249,11 +252,37 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
         assertEquals("Living Room Temperature is 21.5 °C",
                 english.interpret(Locale.ENGLISH, "What is the living room temperature?"));
 
+        systemLocale.set(Locale.GERMAN);
         GlinerHumanLanguageInterpreter german = createReadyInterpreter(
                 stubExtractor(new ParsedUtterance(Intent.QUERY_STATE, 0.93f, "Temperatur", "Wohnzimmer", null, false)));
         assertEquals("Living Room Temperature is 21,5 °C",
                 german.interpret(Locale.GERMAN, "Wie ist die Temperatur im Wohnzimmer?"));
         assertTrue(eventPublisher.getCommandEvents().isEmpty());
+    }
+
+    @Test
+    public void supportsOnlyTheLanguageOfTheIndexedItems() throws InterpretationException {
+        GlinerHumanLanguageInterpreter interpreter = createReadyInterpreter(
+                stubExtractor(new ParsedUtterance(Intent.TURN_ON, 0.92f, "ceiling light", "kitchen", null, false)));
+        assertEquals(Set.of(Locale.ENGLISH), interpreter.getSupportedLocales());
+        InterpretationException german = assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.GERMAN, "Schalte das Deckenlicht in der Küche ein"));
+        assertEquals("This language is not supported.", german.getMessage());
+
+        // The items are indexed again in the new system locale
+        systemLocale.set(Locale.GERMAN);
+        assertEquals(Set.of(Locale.GERMAN), interpreter.getSupportedLocales());
+        interpreter.interpret(Locale.GERMAN, "Schalte das Deckenlicht in der Küche ein");
+        assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.ENGLISH, "Turn on the ceiling light in the kitchen"));
+
+        // English is used for an unsupported system locale
+        systemLocale.set(Locale.FRENCH);
+        assertEquals(Set.of(Locale.ENGLISH), interpreter.getSupportedLocales());
+        assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.FRENCH, "Allume la lumière de la cuisine"));
+        interpreter.interpret(Locale.ENGLISH, "Turn on the ceiling light in the kitchen");
+        assertEquals(2, eventPublisher.getCommandEvents().size());
     }
 
     @Test
@@ -264,6 +293,7 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
                 () -> lowConfidence.interpret(Locale.ENGLISH, "Maybe do something"));
         assertFalse(confidenceException instanceof UnrecoverableInterpretationException);
 
+        systemLocale.set(Locale.GERMAN);
         GlinerHumanLanguageInterpreter unknownTarget = createReadyInterpreter(
                 stubExtractor(new ParsedUtterance(Intent.TURN_ON, 0.95f, "Gerät", "Dachboden", null, false)));
         InterpretationException targetException = assertThrows(InterpretationException.class,

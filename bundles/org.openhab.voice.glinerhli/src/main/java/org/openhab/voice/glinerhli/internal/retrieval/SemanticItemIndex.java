@@ -129,7 +129,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         this.embedder = embedder;
         this.indexExecutor = indexExecutor;
         this.localeProvider = localeProvider;
-        this.indexLocale = localeProvider.getLocale();
+        this.indexLocale = LanguageRegistry.effectiveLocale(localeProvider.getLocale());
     }
 
     /**
@@ -157,11 +157,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
-     * Rebuilds the index from all currently registered openHAB Items, with the option labels in the current locale.
-     * Must only be called from the index executor, or directly if there is none.
+     * Rebuilds the index from all currently registered openHAB Items, with the option labels in the system locale, or
+     * in English if the system locale is not supported. Must only be called from the index executor, or directly if
+     * there is none.
      */
     public void rebuildIndex() {
-        Locale locale = localeProvider.getLocale();
+        Locale locale = LanguageRegistry.effectiveLocale(localeProvider.getLocale());
         // Build a new index and swap it in, so concurrent searches never see a partially built index
         ConcurrentHashMap<String, IndexedItem> rebuilt = new ConcurrentHashMap<>();
         for (Item item : itemRegistry.getAll()) {
@@ -186,6 +187,13 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         embedderLock.writeLock().lock();
         embedderLock.writeLock().unlock();
         index.clear();
+    }
+
+    /**
+     * @return the locale the items are indexed in
+     */
+    public Locale locale() {
+        return indexLocale;
     }
 
     public int size() {
@@ -339,7 +347,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         if (intent == null) {
             return List.of();
         }
-        rebuildOnLocaleChange();
+        checkLocale();
         String rawLocation = parsed.location();
         String rawDevice = parsed.device();
         String targetPart = rawDevice != null && !rawDevice.isBlank() ? rawDevice.trim()
@@ -883,10 +891,11 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     /**
      * Rebuilds the index when the system locale has changed, as the option labels are indexed in that locale. The
-     * {@link LocaleProvider} does not notify changes, so this is checked on each search.
+     * {@link LocaleProvider} does not notify changes, so this is checked on each search and by the interpreter.
      */
-    private void rebuildOnLocaleChange() {
-        if (!localeProvider.getLocale().equals(indexLocale) && localeRebuildPending.compareAndSet(false, true)) {
+    public void checkLocale() {
+        if (!LanguageRegistry.effectiveLocale(localeProvider.getLocale()).equals(indexLocale)
+                && localeRebuildPending.compareAndSet(false, true)) {
             dispatchAsync(() -> {
                 try {
                     rebuildIndex();

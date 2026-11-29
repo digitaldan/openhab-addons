@@ -35,6 +35,11 @@ import org.openhab.core.library.types.UpDownType;
 public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
 
     @Override
+    protected String readinessQuery() {
+        return "Wie ist die Temperatur im Büro?";
+    }
+
+    @Override
     protected Locale locale() {
         return Locale.GERMAN;
     }
