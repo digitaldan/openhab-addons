@@ -60,6 +60,20 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 command("Turn off the living room floor lamp", "LivingRoom_FloorLamp", OnOffType.OFF), //
                 command("Switch on the lamp in the living room", "LivingRoom_FloorLamp", OnOffType.ON), //
                 command("Turn off all lights", "gLights", OnOffType.OFF), //
+                command("Turn on the utility room light", "UtilityRoom_Light", OnOffType.ON), //
+                command("Switch on the second floor corridor light", "SecondFloor_Corridor_Light", OnOffType.ON), //
+                command("Turn off the first floor corridor light", "FirstFloor_Corridor_Light", OnOffType.OFF), //
+                command("Turn on the toilet ceiling light", "Toilet_CeilingLight", OnOffType.ON), //
+                command("Switch off the office desk light", "Office_DeskLight", OnOffType.OFF), //
+                command("Turn on the kitchen shelf light", "Kitchen_ShelfLight", OnOffType.ON), //
+                command("Turn on the bathroom light", "Bathroom_Light", OnOffType.ON), //
+                command("Turn off the master bedroom light", "Bedroom_Light", OnOffType.OFF), //
+                command("Switch on the kitchen ceiling light", "Kitchen_CeilingLight", OnOffType.ON), //
+                command("Turn off the living room ceiling light", "LivingRoom_CeilingLight", OnOffType.OFF), //
+                command("Turn on the guestroom light", "Guestroom_Light", OnOffType.ON), //
+                command("Turn off the light in the garage", "Garage_Light", OnOffType.OFF), //
+                command("Switch on the light in the laundry room", "LaundryRoom_Light", OnOffType.ON), //
+                command("Turn on all lights", "gLights", OnOffType.ON), //
                 // Brightness and colors
                 command("Dim the master bedroom light to 40%", "Bedroom_Light", new PercentType(40)), //
                 command("Dim the living room floor lamp to 60%", "LivingRoom_FloorLamp", new PercentType(60)), //
@@ -70,6 +84,15 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 command("Make it brighter in the kitchen", "Kitchen_CeilingLight", IncreaseDecreaseType.INCREASE), //
                 command("Set the living room floor lamp to blue", "LivingRoom_FloorLamp", HSBType.BLUE), //
                 command("Set Oliver's light stripe to green", "Child1_LightStripe", HSBType.GREEN), //
+                command("Dim the kitchen ceiling light to 30%", "Kitchen_CeilingLight", new PercentType(30)), //
+                command("Set the guestroom light to 80%", "Guestroom_Light", new PercentType(80)), //
+                command("Dim the toilet ceiling light to 10%", "Toilet_CeilingLight", new PercentType(10)), //
+                command("Set the living room ceiling light to 100%", "LivingRoom_CeilingLight", new PercentType(100)), //
+                command("Decrease the bathroom light", "Bathroom_Light", IncreaseDecreaseType.DECREASE), //
+                command("Make the office ceiling light darker", "Office_CeilingLight", IncreaseDecreaseType.DECREASE), //
+                command("Brighten the master bedroom light", "Bedroom_Light", IncreaseDecreaseType.INCREASE), //
+                command("Set the living room floor lamp to red", "LivingRoom_FloorLamp", HSBType.RED), //
+                command("Set Amelia's light stripe to blue", "Child2_LightStripe", HSBType.BLUE), //
                 // Shutters
                 command("Close the living room shutter", "LivingRoom_Shutter", UpDownType.DOWN), //
                 command("Stop the living room shutter", "LivingRoom_Shutter", StopMoveType.STOP), //
@@ -80,6 +103,14 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 command("Lower the blinds in the office", "Office_Shutter", UpDownType.DOWN), //
                 command("Close all shutters", "gShutters", UpDownType.DOWN), //
                 command("Open all shutters", "gShutters", UpDownType.UP), //
+                command("Open the master bedroom shutter", "Bedroom_Shutter", UpDownType.UP), //
+                command("Close the kitchen shutter", "Kitchen_Shutter", UpDownType.DOWN), //
+                command("Open the living room shutter", "LivingRoom_Shutter", UpDownType.UP), //
+                command("Close the guestroom shutter", "Guestroom_Shutter", UpDownType.DOWN), //
+                command("Stop the office shutter", "Office_Shutter", StopMoveType.STOP), //
+                command("Set the bathroom shutter to 30%", "Bathroom_Shutter", new PercentType(30)), //
+                command("Raise the blinds in the kitchen", "Kitchen_Shutter", UpDownType.UP), //
+                command("Set the living room shutter to 75%", "LivingRoom_Shutter", new PercentType(75)), //
                 // Climate
                 command("Set living room temperature setpoint to 22 °C", "LivingRoom_HVAC_TemperatureSet",
                         QuantityType.valueOf("22 °C")), //
@@ -97,6 +128,21 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 command("Turn off the master bedroom AC", "Bedroom_HVAC_AC", OnOffType.OFF), //
                 command("Turn on the air conditioning in the guestroom", "Guestroom_HVAC_AC", OnOffType.ON), //
                 command("Turn off all air conditioners", "gAC", OnOffType.OFF), //
+                command("Set the kitchen temperature setpoint to 21 °C", "Kitchen_HVAC_TemperatureSet",
+                        QuantityType.valueOf("21 °C")), //
+                command("Set the bathroom temperature to 23 degrees", "Bathroom_HVAC_TemperatureSet",
+                        QuantityType.valueOf("23 °C")), //
+                command("Set the toilet temperature to 18 degrees", "Toilet_HVAC_TemperatureSet",
+                        QuantityType.valueOf("18 °C")), //
+                command("Decrease the living room temperature setpoint", "LivingRoom_HVAC_TemperatureSet",
+                        QuantityType.valueOf("20 °C")), //
+                command("Make it cooler in the cellar", "Cellar_HVAC_TemperatureSet", QuantityType.valueOf("19.5 °C")), //
+                command("Turn on the heating in the office", "Office_HVAC_Heating", OnOffType.ON), //
+                command("Turn off the heating in the living room", "LivingRoom_HVAC_Heating", OnOffType.OFF), //
+                command("Turn on the heating in the kitchen", "Kitchen_HVAC_Heating", OnOffType.ON), //
+                command("Turn on the living room AC", "LivingRoom_HVAC_AC", OnOffType.ON), //
+                command("Turn off the air conditioning in the office", "Office_HVAC_AC", OnOffType.OFF), //
+                command("Turn on all air conditioners", "gAC", OnOffType.ON), //
                 // Media
                 command("Pause the kitchen speaker", "Kitchen_Speaker_Playback", PlayPauseType.PAUSE), //
                 command("Play the kitchen speaker", "Kitchen_Speaker_Playback", PlayPauseType.PLAY), //
@@ -115,8 +161,24 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 command("Set the office speaker input to Radio", "Office_Speaker_Input", new StringType("FM")), //
                 command("Set the kitchen speaker input to Media Server", "Kitchen_Speaker_Input",
                         new StringType("Server")), //
+                command("Pause the office speaker", "Office_Speaker_Playback", PlayPauseType.PAUSE), //
+                command("Play the living room receiver", "LivingRoom_Receiver_Playback", PlayPauseType.PLAY), //
+                command("Resume the music in the office", "Office_Speaker_Playback", PlayPauseType.PLAY), //
+                command("Next song in the kitchen", "Kitchen_Speaker_Playback", NextPreviousType.NEXT), //
+                command("Previous song on the living room receiver", "LivingRoom_Receiver_Playback",
+                        NextPreviousType.PREVIOUS), //
+                command("Set the office speaker volume to 50%", "Office_Speaker_Volume", QuantityType.valueOf("50 %")), //
+                command("Turn down the volume in the living room", "LivingRoom_Receiver_Volume",
+                        QuantityType.valueOf("24 %")), //
+                command("Turn on the kitchen speaker", "Kitchen_Speaker_Power", OnOffType.ON), //
+                command("Turn off the office speaker", "Office_Speaker_Power", OnOffType.OFF), //
+                command("Set the kitchen speaker input to Radio", "Kitchen_Speaker_Input", new StringType("FM")), //
+                command("Set the living room receiver input to Media Server", "LivingRoom_Receiver_Input",
+                        new StringType("Server")), //
                 // Locks
-                command("Turn on the garage door lock", "Garage_BackDoor_Lock", OnOffType.ON));
+                command("Turn on the garage door lock", "Garage_BackDoor_Lock", OnOffType.ON), //
+                command("Turn off the garage door lock", "Garage_BackDoor_Lock", OnOffType.OFF), //
+                command("Turn on the front door lock", "GroundFloor_Corridor_FrontDoor_Lock", OnOffType.ON));
     }
 
     @Override
@@ -132,6 +194,15 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 query("What is the windspeed?", "Windspeed is"), //
                 query("What is the current weather condition?", "scattered clouds"), //
                 query("Is the heating in the living room on?", "Heating is on"), //
+                query("What is the temperature in the master bedroom?", "21.0 °C"), //
+                query("How warm is it in the guestroom?", "21.2 °C"), //
+                query("What is the temperature in the cellar?", "21.3 °C"), //
+                query("What is the temperature in the toilet?", "20.5 °C"), //
+                query("What is the office temperature setpoint?", "21"), //
+                query("Is the heating in the bathroom on?", "Heating is on"), //
+                query("Is the heating in the office on?", "Heating is off"), //
+                query("Is the AC in the master bedroom on?", "AC is on"), //
+                query("Is there a weather warning?", "no warning"), //
                 // Windows, doors, and locks
                 query("Is the guestroom window open?", "Guestroom Window is open"), //
                 query("Is the office window open?", "Office Window is open"), //
@@ -140,11 +211,25 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 query("Is the garage door open?", "Garage Door is open"), //
                 query("Is the front door locked?", "Front Door Lock is unlocked"), //
                 query("What is the garage door lock state?", "Garage Door Lock is unlocked"), //
+                query("Is the living room window open?", "Living Room Window is closed"), //
+                query("Is the bathroom window closed?", "Bathroom Window is closed"), //
+                query("Is the master bedroom window open?", "Master Bedroom Window is closed"), //
+                query("Is the garage door closed?", "Garage Door is open"), //
+                query("Is the garage door locked?", "Garage Door Lock is unlocked"), //
                 // Media
                 query("What song is playing on the living room receiver?", "In the Air Tonight"), //
                 query("What song is playing in the kitchen?", "Can' Hold Us"), //
                 query("Who is the artist on the office speaker?", "Alan Walker"), //
                 query("What is the kitchen speaker volume?", "25 %"), //
+                query("Who is the artist on the living room receiver?", "Phil Collins"), //
+                query("What album is playing in the kitchen?", "The Heist"), //
+                query("What song is playing on the office speaker?", "Sorry"), //
+                query("What is the living room receiver volume?", "25 %"), //
+                query("What is the input of the office speaker?", "Radio"), //
+                // Lights
+                query("Is the kitchen shelf light on?", "Kitchen Shelf Light is ON"), //
+                query("Is the office desk light on?", "Office Desk Light is ON"), //
+                query("Is the garage light on?", "Garage Light is OFF"), //
                 // Energy, sun, and moon
                 query("What is the grid power?", "Grid Power is 365 W"), //
                 query("What is today's energy forecast?", "6.8"), //
@@ -153,7 +238,13 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 query("What is the electricity tariff?", "Electricity Tariff is"), //
                 query("What is the battery SoC?", "0 %"), //
                 query("What is the moon phase?", "Waxing gibbous"), //
-                query("When is sunset?", "Sunset Time is"));
+                query("When is sunset?", "Sunset Time is"), //
+                query("What is the daily consumption?", "10.8"), //
+                query("What is the monthly solar production?", "203.8"), //
+                query("What is the feed-in tariff?", "Feed-In Tariff is"), //
+                query("What is the battery power?", "Battery Power is 0"), //
+                query("When is sunrise?", "Sunrise Time is"), //
+                query("What is the sun elevation?", "Sun Elevation is"));
     }
 
     @Override
@@ -170,6 +261,16 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("My office is a mess"), //
                 reject("I love my garage"), //
                 reject("The weather is nice today"), //
+                reject("The bedroom is too bright"), //
+                reject("It's freezing in the office"), //
+                reject("The shutters are noisy"), //
+                reject("I just came home"), //
+                reject("The heating is making a weird noise"), //
+                reject("My kitchen speaker is old"), //
+                reject("I'm going to bed"), //
+                reject("The living room looks nice"), //
+                reject("It's raining outside"), //
+                reject("The garage smells"), //
                 // Requests outside the smart home domain
                 reject("I'm hungry"), //
                 reject("Tell me a joke"), //
@@ -184,6 +285,21 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("What time is it?"), //
                 reject("Remind me to buy milk"), //
                 reject("How old are you?"), //
+                reject("Tell me a story"), //
+                reject("What's the weather tomorrow?"), //
+                reject("Translate hello to Spanish"), //
+                reject("Send a message to John"), //
+                reject("Start a timer for 10 minutes"), //
+                reject("Add eggs to my shopping list"), //
+                reject("What's on my calendar today?"), //
+                reject("Who won the football game?"), //
+                reject("How do I bake bread?"), //
+                reject("Good morning"), //
+                reject("Good night"), //
+                reject("What's the meaning of life?"), //
+                reject("Navigate to the nearest gas station"), //
+                reject("Start the car"), //
+                reject("Check my email"), //
                 reject("Lock the car"), //
                 // Lock verbs are not mapped to commands, so security-relevant requests escalate
                 reject("Lock the front door"), //
@@ -210,10 +326,33 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("How much energy does the sun produce?"), //
                 reject("What is the humidity in the Amazon rainforest?"), //
                 reject("How fast is the wind on Jupiter?"), //
+                reject("How tall is the Burj Khalifa?"), //
+                reject("When was the Colosseum built?"), //
+                reject("Who painted the Mona Lisa?"), //
+                reject("How many people live in Paris?"), //
+                reject("What is the temperature at the North Pole?"), //
+                reject("How warm is the Pacific Ocean?"), //
+                reject("How hot is lava?"), //
+                reject("What is the humidity in London?"), //
+                reject("How fast is a cheetah?"), //
+                reject("Who discovered electricity?"), //
+                reject("How bright is the moon?"), //
+                reject("When does the sun set in Tokyo?"), //
+                reject("Is the Brandenburg Gate open?"), //
+                reject("Who lives in Buckingham Palace?"), //
+                reject("What is the volume of the ocean?"), //
+                reject("How much does a car battery weigh?"), //
+                reject("What is the capital of Italy?"), //
+                reject("How loud is a jet engine?"), //
+                reject("When did the moon landing happen?"), //
+                reject("How deep is the ocean?"), //
                 // General knowledge with an "all" quantifier
                 reject("How warm are all the planets?"), //
                 reject("How much power do all power plants produce?"), //
                 reject("What is the humidity of all clouds?"), //
+                reject("How tall are all the mountains?"), //
+                reject("Turn off all the stars"), //
+                reject("What is the temperature of all oceans?"), //
                 // Devices or content that do not exist
                 reject("Turn on the TV"), //
                 reject("Turn on the TV in the bedroom"), //
@@ -226,14 +365,37 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("Play some jazz"), //
                 reject("Play Bohemian Rhapsody"), //
                 reject("Turn on the lights in the attic"), //
+                reject("Turn on the coffee machine"), //
+                reject("Turn on the washing machine"), //
+                reject("Open the fridge"), //
+                reject("Turn on the garden sprinkler"), //
+                reject("Open the gate"), //
+                reject("Turn on the fan"), //
+                reject("Start the robot mower"), //
+                reject("Turn on the lights in the garden"), //
+                reject("Play the radio in the bedroom"), //
+                reject("Turn on the TV in the living room"), //
+                reject("Set the fridge to 4 degrees"), //
                 // Missing targets
                 reject("Hello"), //
                 reject("Lights"), //
                 reject("Stop"), //
                 reject("Turn it off"), //
                 reject("Increase the brightness"), //
+                reject("Turn on"), //
+                reject("Open"), //
+                reject("Set it to 50%"), //
+                reject("Make it brighter"), //
+                reject("Volume up"), //
+                reject("Next song"), //
                 // Ambiguous targets
                 reject("Turn on the light in the office"), //
-                reject("Turn off the heating"));
+                reject("Turn off the heating"), //
+                reject("Turn on the light in the kitchen"), //
+                reject("Turn on the light in Oliver's room"), //
+                reject("Open the shutter"), //
+                reject("Turn on the AC"), //
+                reject("Pause the music"), //
+                reject("Turn on the heating in the corridor"));
     }
 }
