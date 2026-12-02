@@ -43,6 +43,10 @@ import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.types.Command;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.conversation.ConversationException;
+import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.voice.glinerhli.internal.model.ModelManager;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -66,25 +70,58 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
     private static final long MODEL_LOAD_TIMEOUT_MS = 300_000;
     private static final long COMMAND_EVENT_TIMEOUT_MS = 10_000;
 
-    protected record CommandCase(String utterance, String expectedItem, Command expectedCommand) {
+    /**
+     * The location group the reject cases are evaluated in a second time. A speaker's location must not make an
+     * unrelated utterance match.
+     */
+    private static final String REJECT_SPEAKER_LOCATION = "gLivingRoom";
+
+    /**
+     * @param speakerLocation name of the location group the utterance is spoken in, if any
+     */
+    protected record CommandCase(String utterance, @Nullable String speakerLocation, String expectedItem,
+            Command expectedCommand) {
     }
 
-    protected record QueryCase(String utterance, String expectedSubstring) {
+    /**
+     * @param speakerLocation name of the location group the utterance is spoken in, if any
+     */
+    protected record QueryCase(String utterance, @Nullable String speakerLocation, String expectedSubstring) {
     }
 
-    protected record RejectCase(String utterance) {
+    /**
+     * @param inAnyLocation whether the utterance must also be rejected when spoken in a location
+     */
+    protected record RejectCase(String utterance, boolean inAnyLocation) {
     }
 
     protected static CommandCase command(String utterance, String expectedItem, Command expectedCommand) {
-        return new CommandCase(utterance, expectedItem, expectedCommand);
+        return new CommandCase(utterance, null, expectedItem, expectedCommand);
+    }
+
+    protected static CommandCase commandIn(String speakerLocation, String utterance, String expectedItem,
+            Command expectedCommand) {
+        return new CommandCase(utterance, speakerLocation, expectedItem, expectedCommand);
     }
 
     protected static QueryCase query(String utterance, String expectedSubstring) {
-        return new QueryCase(utterance, expectedSubstring);
+        return new QueryCase(utterance, null, expectedSubstring);
+    }
+
+    protected static QueryCase queryIn(String speakerLocation, String utterance, String expectedSubstring) {
+        return new QueryCase(utterance, speakerLocation, expectedSubstring);
     }
 
     protected static RejectCase reject(String utterance) {
-        return new RejectCase(utterance);
+        return new RejectCase(utterance, true);
+    }
+
+    /**
+     * Creates a case for an utterance that matches items in several locations. It is only rejected when spoken without
+     * a location.
+     */
+    protected static RejectCase rejectWithoutLocation(String utterance) {
+        return new RejectCase(utterance, false);
     }
 
     /**
@@ -204,19 +241,41 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
             failures += evaluateQuery(interpreter, qc, report) ? 0 : 1;
         }
         for (RejectCase rc : rejectCases()) {
-            failures += evaluateReject(interpreter, rc, report) ? 0 : 1;
+            failures += evaluateReject(interpreter, rc.utterance(), null, report) ? 0 : 1;
+            if (rc.inAnyLocation()) {
+                failures += evaluateReject(interpreter, rc.utterance(), REJECT_SPEAKER_LOCATION, report) ? 0 : 1;
+            }
         }
         logger.info("Demo server E2E evaluation:\n{}", report);
         assertEquals(0, failures, "Some demo E2E cases failed:\n" + report);
     }
 
+    private String interpret(HumanLanguageInterpreter interpreter, String utterance, @Nullable String speakerLocation)
+            throws InterpretationException {
+        if (speakerLocation == null) {
+            return interpreter.interpret(locale(), utterance);
+        }
+        Conversation conversation = new Conversation("e2e");
+        try {
+            conversation.addMessage(ConversationRole.USER, utterance);
+        } catch (ConversationException e) {
+            throw new IllegalStateException(e);
+        }
+        return interpreter.interpret(locale(), new InterpreterContext(conversation, List.of(), speakerLocation, null));
+    }
+
+    private static String describe(String utterance, @Nullable String speakerLocation) {
+        return speakerLocation == null ? utterance : utterance + " @ " + speakerLocation;
+    }
+
     private boolean evaluateCommand(HumanLanguageInterpreter interpreter, CommandCase tc, StringBuilder report) {
         commandEvents.clear();
+        String utterance = describe(tc.utterance(), tc.speakerLocation());
         String response;
         try {
-            response = interpreter.interpret(locale(), tc.utterance());
+            response = interpret(interpreter, tc.utterance(), tc.speakerLocation());
         } catch (InterpretationException e) {
-            report.append(String.format("FAIL [%s] rejected: %s%n", tc.utterance(), e.getMessage()));
+            report.append(String.format("FAIL [%s] rejected: %s%n", utterance, e.getMessage()));
             return false;
         }
         boolean received = waitFor(() -> commandEvents.stream().anyMatch(e -> isExpected(e, tc)),
@@ -229,35 +288,39 @@ public abstract class AbstractE2EModelOSGiTest extends AbstractGlinerHliOSGiTest
         List<String> unexpected = commandEvents.stream().filter(e -> !allowedItems.contains(e.getItemName()))
                 .map(e -> e.getItemName() + "=" + e.getItemCommand()).toList();
         if (!received || !unexpected.isEmpty()) {
-            report.append(String.format("FAIL [%s] expected (%s, %s), got %s%n", tc.utterance(), tc.expectedItem(),
+            report.append(String.format("FAIL [%s] expected (%s, %s), got %s%n", utterance, tc.expectedItem(),
                     tc.expectedCommand(), commandEvents.stream().map(e -> e.getItemName() + "=" + e.getItemCommand())
                             .collect(Collectors.joining(", "))));
             return false;
         }
-        report.append(String.format("PASS [%s] -> (%s, %s) '%s'%n", tc.utterance(), tc.expectedItem(),
-                tc.expectedCommand(), response));
+        report.append(String.format("PASS [%s] -> (%s, %s) '%s'%n", utterance, tc.expectedItem(), tc.expectedCommand(),
+                response));
         return true;
     }
 
     private boolean evaluateQuery(HumanLanguageInterpreter interpreter, QueryCase qc, StringBuilder report) {
+        String utterance = describe(qc.utterance(), qc.speakerLocation());
         try {
-            String response = interpreter.interpret(locale(), qc.utterance());
+            String response = interpret(interpreter, qc.utterance(), qc.speakerLocation());
             boolean pass = response.contains(qc.expectedSubstring());
-            report.append(String.format("%s [%s] -> '%s'%n", pass ? "PASS" : "FAIL", qc.utterance(), response));
+            report.append(String.format("%s [%s] -> '%s'%n", pass ? "PASS" : "FAIL", utterance, response));
             return pass;
         } catch (InterpretationException e) {
-            report.append(String.format("FAIL [%s] rejected: %s%n", qc.utterance(), e.getMessage()));
+            report.append(String.format("FAIL [%s] rejected: %s%n", utterance, e.getMessage()));
             return false;
         }
     }
 
-    private boolean evaluateReject(HumanLanguageInterpreter interpreter, RejectCase rc, StringBuilder report) {
+    private boolean evaluateReject(HumanLanguageInterpreter interpreter, String utterance,
+            @Nullable String speakerLocation, StringBuilder report) {
         try {
-            String response = interpreter.interpret(locale(), rc.utterance());
-            report.append(String.format("FAIL [%s] expected rejection, got '%s'%n", rc.utterance(), response));
+            String response = interpret(interpreter, utterance, speakerLocation);
+            report.append(String.format("FAIL [%s] expected rejection, got '%s'%n",
+                    describe(utterance, speakerLocation), response));
             return false;
         } catch (InterpretationException e) {
-            report.append(String.format("PASS [%s] rejected: %s%n", rc.utterance(), e.getMessage()));
+            report.append(
+                    String.format("PASS [%s] rejected: %s%n", describe(utterance, speakerLocation), e.getMessage()));
             return true;
         }
     }

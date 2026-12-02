@@ -335,14 +335,19 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * Returns no match unless the utterance names the item's device or property (location words alone do not count)
      * and identifies a single item: if another candidate matches the utterance words at least as well, the request is
      * ambiguous and rejected to prevent a wrong item being controlled.
+     * <p>
+     * If the speaker's location is known, items in that location that match the requested device are preferred. A spoken
+     * location or an "all" request overrides the location.
      *
      * @param parsed Stage 1 extraction result
      * @param rawUtterance original user utterance, used for lexical matching and when device/location slots are missing
      * @param locale active user utterance locale
      * @param topK maximum results for normal single-target queries
+     * @param speakerLocation location group item of the speaker, if known
      * @return descending score-sorted matches, with the selected item first
      */
-    public List<ScoredItem> search(ParsedUtterance parsed, @Nullable String rawUtterance, Locale locale, int topK) {
+    public List<ScoredItem> search(ParsedUtterance parsed, @Nullable String rawUtterance, Locale locale, int topK,
+            @Nullable String speakerLocation) {
         Intent intent = parsed.intent();
         if (intent == null) {
             return List.of();
@@ -394,6 +399,16 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 && (intent == Intent.SET_VALUE || intent == Intent.INCREASE || intent == Intent.DECREASE)
                         ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
                         : null;
+        String preferredLocation = parsed.isAllScope() ? null : speakerLocation;
+        List<QueryTerm> deviceTerms = List.of();
+        if (preferredLocation != null) {
+            // The device slot may miss words such as "outside" in "outside light". All words but the value count.
+            Set<String> valueTokens = new HashSet<>();
+            if (rawValue != null) {
+                tokenizeInto(locale, rawValue, valueTokens);
+            }
+            deviceTerms = queryTerms.stream().filter(term -> !valueTokens.contains(term.token())).toList();
+        }
 
         List<Candidate> candidates = new ArrayList<>();
         for (IndexedItem indexed : index.values()) {
@@ -415,6 +430,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                     || !isValueUnitCompatible(valueQuantity, item)) {
                 continue;
             }
+            Set<String> itemTokens = union(indexed.targetTokens(), indexed.locationTokens());
+            boolean fitsSpeakerLocation = preferredLocation != null && isBelowGroup(item, preferredLocation)
+                    && unexplainedTerms(deviceTerms, itemTokens).isEmpty();
             float score = dotProduct(queryVector, indexed.embedding());
             if (!queryLocationTokens.isEmpty()) {
                 float locRatio = overlapRatio(queryLocationTokens, indexed.locationTokens());
@@ -423,6 +441,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 } else if (indexed.locationTokens().isEmpty()) {
                     score += 0.06f * overlapRatio(queryLocationTokens, indexed.targetTokens());
                 }
+            } else if (fitsSpeakerLocation) {
+                // Scored like a spoken location to meet the same threshold as when the room is named
+                score += 0.15f;
             }
             if (!queryTargetTokens.isEmpty()) {
                 score += 0.12f * overlapRatio(queryTargetTokens, indexed.targetTokens());
@@ -439,10 +460,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             }
             int pointPreference = pointPreference(intent, item);
             score += 0.04f * pointPreference;
-            candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()),
-                    union(indexed.targetTokens(), indexed.locationTokens()), targetEvidence,
-                    locationEvidence(queryTerms, indexed.locationTokens()), coverage(queryTerms, indexed.labelTokens()),
-                    pointPreference));
+            candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()), itemTokens,
+                    targetEvidence, locationEvidence(queryTerms, indexed.locationTokens()),
+                    coverage(queryTerms, indexed.labelTokens()), fitsSpeakerLocation, pointPreference));
         }
 
         candidates.sort(Comparator.comparingDouble((Candidate c) -> c.scored().score()).reversed());
@@ -467,10 +487,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             return matches.stream().map(Candidate::scored).toList();
         }
 
-        Candidate best = selectLexicallyBest(candidates);
+        List<Candidate> selectable = candidates;
+        if (queryLocationTokens.isEmpty()) {
+            // Items fitting the speaker's location are selected as if it had been named
+            List<Candidate> fitting = candidates.stream().filter(Candidate::fitsSpeakerLocation).toList();
+            if (!fitting.isEmpty()) {
+                selectable = fitting;
+            }
+        }
+        Candidate best = selectLexicallyBest(selectable);
         if (best == null) {
             logger.debug("Rejecting ambiguous match for '{}': {}", rawUtterance,
-                    candidates.stream().limit(3).map(c -> c.scored().item().getName()).toList());
+                    selectable.stream().limit(3).map(c -> c.scored().item().getName()).toList());
             return List.of();
         }
         if (intent == Intent.QUERY_STATE) {
@@ -499,19 +527,26 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     /**
      * @param itemTokens target and location tokens of the item
+     * @param fitsSpeakerLocation whether the item is in the speaker's location and explains every device word
      */
     private record Candidate(ScoredItem scored, Set<String> itemTokens, float targetEvidence, float locationEvidence,
-            float labelCoverage, int pointPreference) {
+            float labelCoverage, boolean fitsSpeakerLocation, int pointPreference) {
 
         /**
-         * Compares the lexical evidence; the point type only decides between candidates named equally well.
+         * Compares the lexical evidence. Ties are broken by the speaker's location, then by the point type.
          */
         boolean matchesAtLeastAsWellAs(Candidate other) {
             boolean lexicallyAtLeast = targetEvidence >= other.targetEvidence
                     && locationEvidence >= other.locationEvidence && labelCoverage >= other.labelCoverage;
             boolean lexicallyEqual = targetEvidence == other.targetEvidence
                     && locationEvidence == other.locationEvidence && labelCoverage == other.labelCoverage;
-            return lexicallyAtLeast && (!lexicallyEqual || pointPreference >= other.pointPreference);
+            if (!lexicallyEqual) {
+                return lexicallyAtLeast;
+            }
+            if (fitsSpeakerLocation != other.fitsSpeakerLocation) {
+                return fitsSpeakerLocation;
+            }
+            return pointPreference >= other.pointPreference;
         }
 
         boolean dominates(Candidate other) {

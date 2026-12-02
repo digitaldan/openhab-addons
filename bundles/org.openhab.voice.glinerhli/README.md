@@ -81,6 +81,23 @@ A request is not executed when:
 
 To lock or unlock doors, use another interpreter or a rule: words such as "lock" are deliberately not mapped to commands.
 
+### Location-Aware Requests
+
+If a request comes from a voice dialog that knows its location, e.g. a dialog registered with a location Item, a request will take into account the location (room) you are in.
+For example, "Turn off the heating" turns off the heating in that room.
+"What is the temperature?" answers with the temperature of that room.
+
+- A room you specify takes precedence over the room you are in.
+- If there is not a matching Item in the current room, the request is matched against all Items.
+- Requests for "all" Items, such as "Turn off all lights", still apply to the whole home unless you name a room.
+- If several Items in the room you are in match equally well, the request is considered ambiguous and is declined.
+
+To try it using the openHAB console, pass the location Group Item with --location:
+
+```shell
+openhab> openhab:voice interpret --location gKitchen What is the temperature?
+```
+
 ## Combining Interpreters
 
 openHAB tries the interpreters of the **Default Human Language Interpreter** setting one after another, until one of them handles the request.
