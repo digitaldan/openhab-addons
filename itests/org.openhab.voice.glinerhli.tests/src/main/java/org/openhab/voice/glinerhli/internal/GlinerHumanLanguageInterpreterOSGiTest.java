@@ -42,7 +42,11 @@ import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.StateDescriptionFragmentBuilder;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
+import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.conversation.ConversationException;
+import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.voice.glinerhli.internal.extraction.IntentExtractor;
 import org.openhab.voice.glinerhli.internal.retrieval.TextEmbedder;
 
@@ -141,6 +145,20 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
                     return new float[] { 0.0f, 0.0f, 1.0f, 0.0f };
                 }
                 return new float[] { 1.0f, 0.0f, 0.0f, 0.0f };
+            }
+        };
+    }
+
+    private static TextEmbedder uniformEmbedder() {
+        return new TextEmbedder() {
+            @Override
+            public float[] embedDocument(String title, String content) {
+                return new float[] { 1.0f };
+            }
+
+            @Override
+            public float[] embedQuery(String query) {
+                return new float[] { 1.0f };
             }
         };
     }
@@ -258,6 +276,38 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
         assertEquals("Living Room Temperature is 21,5 °C",
                 german.interpret(Locale.GERMAN, "Wie ist die Temperatur im Wohnzimmer?"));
         assertTrue(eventPublisher.getCommandEvents().isEmpty());
+    }
+
+    @Test
+    public void prefersItemsInTheDialogLocation() throws InterpretationException, ConversationException {
+        GroupItem bedroom = new GroupItem("IT_Bedroom");
+        bedroom.setLabel("Bedroom");
+        bedroom.addTag("Bedroom");
+
+        SwitchItem bedroomLight = new SwitchItem("IT_Bedroom_Ceiling_Light");
+        bedroomLight.setLabel("Bedroom Ceiling Light");
+        bedroomLight.addTag("Switch");
+        bedroomLight.addTag("Light");
+        bedroomLight.addGroupName("IT_Bedroom");
+
+        registerItems(new TestItemProvider().add(bedroom).add(bedroomLight));
+        GlinerHumanLanguageInterpreter interpreter = createInterpreter(
+                stubExtractor(new ParsedUtterance(Intent.TURN_ON, 0.92f, "ceiling light", null, null, false)),
+                uniformEmbedder(), new GlinerHliConfiguration());
+
+        assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.ENGLISH, "Turn on the ceiling light"));
+
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Turn on the ceiling light");
+        String response = interpreter.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), "IT_Bedroom", null));
+
+        assertEquals("Turned on Bedroom Ceiling Light.", response);
+        assertEquals("IT_Bedroom_Ceiling_Light", singleCommandEvent().getItemName());
+        Conversation.Message answer = Objects.requireNonNull(conversation.getLastMessage());
+        assertEquals(ConversationRole.OPENHAB, answer.role());
+        assertEquals(response, answer.content());
     }
 
     @Test
