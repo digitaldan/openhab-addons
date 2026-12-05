@@ -14,14 +14,17 @@ package org.openhab.voice.glinerhli.internal.language;
 
 import static java.util.Map.entry;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.voice.glinerhli.internal.Intent;
+import org.openhab.voice.glinerhli.internal.ShortCommand;
 
 /**
  * English {@link LanguageSupport} implementation.
@@ -83,9 +86,18 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
                 COLORS);
     }
 
+    private static final List<String> SMALL_NUMBERS = List.of("zero", "one", "two", "three", "four", "five", "six",
+            "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+            "seventeen", "eighteen", "nineteen");
+    private static final List<String> TENS = List.of("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty",
+            "ninety");
+    private static final Pattern SPELLED_NUMBER = Pattern.compile("(?iu)\\b(?:(?:a|one)\\s+)?(hundred)\\b|\\b("
+            + String.join("|", TENS) + ")(?:[\\s-]+(" + String.join("|", SMALL_NUMBERS.subList(1, 10)) + "))?\\b|\\b("
+            + String.join("|", SMALL_NUMBERS) + ")\\b");
+
     @Override
     public String normalizeValue(String rawValue) {
-        String normalized = rawValue.trim();
+        String normalized = SPELLED_NUMBER.matcher(rawValue.trim()).replaceAll(EnglishLanguageSupport::toDigits);
         normalized = normalized.replaceAll("(?iu)\\bpercent\\b", "%");
         normalized = normalized.replaceAll("(?iu)\\bdegrees?\\s+celsius\\b", "°C");
         normalized = normalized.replaceAll("(?iu)\\bdegrees?\\s+fahrenheit\\b", "°F");
@@ -94,7 +106,21 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
         return normalized.replaceAll("\\s+", " ").trim();
     }
 
+    private static String toDigits(MatchResult number) {
+        if (number.group(1) != null) {
+            return "100";
+        }
+        String tens = number.group(2);
+        if (tens != null) {
+            String unit = number.group(3);
+            return String.valueOf(20 + 10 * TENS.indexOf(tens.toLowerCase(Locale.ROOT))
+                    + (unit != null ? SMALL_NUMBERS.indexOf(unit.toLowerCase(Locale.ROOT)) : 0));
+        }
+        return String.valueOf(SMALL_NUMBERS.indexOf(number.group(4).toLowerCase(Locale.ROOT)));
+    }
+
     private static final Map<String, Set<String>> SEMANTIC_SYNONYMS = Map.ofEntries( //
+            Map.entry("light", Set.of("light", "lightbulb", "downlight")), //
             Map.entry("lamp", Set.of("light", "lamp")), //
             Map.entry("lamps", Set.of("light", "lamp")), //
             Map.entry("bulb", Set.of("light", "lightbulb")), //
@@ -139,9 +165,80 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
             Map.entry("windy", Set.of("wind", "windspeed")), //
             Map.entry("loud", Set.of("volume")));
 
+    private static final Map<String, ShortCommand> SHORT_COMMANDS = Map.ofEntries( //
+            Map.entry("lights", new ShortCommand(Intent.TOGGLE, "light")), //
+            Map.entry("light", new ShortCommand(Intent.TOGGLE, "light")), //
+            Map.entry("lights on", new ShortCommand(Intent.TURN_ON, "light")), //
+            Map.entry("light on", new ShortCommand(Intent.TURN_ON, "light")), //
+            Map.entry("lights off", new ShortCommand(Intent.TURN_OFF, "light")), //
+            Map.entry("light off", new ShortCommand(Intent.TURN_OFF, "light")), //
+            Map.entry("brighter", new ShortCommand(Intent.INCREASE, "light")), //
+            Map.entry("make it brighter", new ShortCommand(Intent.INCREASE, "light")), //
+            Map.entry("darker", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("make it darker", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("dim the lights", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("dim the light", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("dim lights", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("dim light", new ShortCommand(Intent.DECREASE, "light")), //
+            Map.entry("stop", new ShortCommand(Intent.PAUSE, null)), //
+            Map.entry("pause", new ShortCommand(Intent.PAUSE, null)), //
+            Map.entry("play", new ShortCommand(Intent.PLAY, null)), //
+            Map.entry("resume", new ShortCommand(Intent.PLAY, null)), //
+            Map.entry("next", new ShortCommand(Intent.NEXT, null)), //
+            Map.entry("previous", new ShortCommand(Intent.PREVIOUS, null)), //
+            Map.entry("louder", new ShortCommand(Intent.INCREASE, "volume")), //
+            Map.entry("quieter", new ShortCommand(Intent.DECREASE, "volume")), //
+            Map.entry("warmer", new ShortCommand(Intent.INCREASE, "temperature")), //
+            Map.entry("make it warmer", new ShortCommand(Intent.INCREASE, "temperature")), //
+            Map.entry("cooler", new ShortCommand(Intent.DECREASE, "temperature")), //
+            Map.entry("make it cooler", new ShortCommand(Intent.DECREASE, "temperature")));
+
+    private static final Map<String, ShortCommand> VALUE_SHORT_COMMANDS = Map.ofEntries( //
+            Map.entry("lights", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("light", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("set the lights to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("set the light to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("set lights to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("dim the lights to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("dim the light to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("dim lights to", new ShortCommand(Intent.SET_VALUE, "light")), //
+            Map.entry("volume", new ShortCommand(Intent.SET_VALUE, "volume")), //
+            Map.entry("set the volume to", new ShortCommand(Intent.SET_VALUE, "volume")), //
+            Map.entry("set volume to", new ShortCommand(Intent.SET_VALUE, "volume")));
+
+    private static final Set<String> POLITE_WORDS = Set.of("please");
+
+    private static final Pattern COLOR_TEMPERATURE = Pattern.compile("(?iu)colou?r.*temp|temp.*colou?r");
+    private static final Pattern TEMPERATURE = Pattern.compile("(?iu)\\btemp");
+
     @Override
     protected Map<String, Set<String>> semanticTokenSynonyms() {
         return SEMANTIC_SYNONYMS;
+    }
+
+    @Override
+    protected Map<String, ShortCommand> shortCommands() {
+        return SHORT_COMMANDS;
+    }
+
+    @Override
+    protected Map<String, ShortCommand> valueShortCommands() {
+        return VALUE_SHORT_COMMANDS;
+    }
+
+    @Override
+    protected Set<String> politeWords() {
+        return POLITE_WORDS;
+    }
+
+    @Override
+    public boolean namesColorTemperature(String label) {
+        return COLOR_TEMPERATURE.matcher(label).find();
+    }
+
+    @Override
+    public boolean namesTemperature(String label) {
+        return TEMPERATURE.matcher(label).find();
     }
 
     @Override

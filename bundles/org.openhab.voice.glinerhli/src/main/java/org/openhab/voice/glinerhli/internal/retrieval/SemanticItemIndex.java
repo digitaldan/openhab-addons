@@ -15,10 +15,13 @@ package org.openhab.voice.glinerhli.internal.retrieval;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -58,6 +61,8 @@ import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.StateOption;
+import org.openhab.core.types.UnDefType;
+import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.voice.glinerhli.internal.Intent;
 import org.openhab.voice.glinerhli.internal.ParsedUtterance;
@@ -111,10 +116,11 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * instance no longer receives state updates.
      *
      * @param groundingTokens target tokens excluding location tokens, i.e. the words that name what the item is
+     * @param namingTokens label and tag tokens excluding location tokens
      * @param labelTokens label tokens excluding location tokens
      */
     private record IndexedItem(String itemName, String documentText, float[] embedding, Set<String> locationTokens,
-            Set<String> targetTokens, Set<String> groundingTokens, Set<String> labelTokens) {
+            Set<String> targetTokens, Set<String> groundingTokens, Set<String> namingTokens, Set<String> labelTokens) {
     }
 
     public record ScoredItem(Item item, float score, String documentText) {
@@ -266,11 +272,19 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
          * Option labels are values, not names, and are left out.
          */
         Set<String> targetTokens() {
-            Set<String> tokens = new HashSet<>();
+            Set<String> tokens = new HashSet<>(namingTokens());
             tokenizeInto(null, itemName, tokens);
             equipment.forEach(name -> tokenizeInto(null, name, tokens));
-            tokenizeInto(null, point, tokens);
             tokenizeInto(null, type, tokens);
+            return Set.copyOf(tokens);
+        }
+
+        /**
+         * Collects the words that name the item itself: its point label and semantic tags.
+         */
+        Set<String> namingTokens() {
+            Set<String> tokens = new HashSet<>();
+            tokenizeInto(null, point, tokens);
             tags.forEach(tag -> tokenizeInto(null, tag, tokens));
             return Set.copyOf(tokens);
         }
@@ -550,6 +564,99 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             }
         }
         return List.copyOf(result);
+    }
+
+    /**
+     * Returns all items in the location that accept the intent and whose own label or tags name the device. Their
+     * equipment, name and type do not count. Measurements, status and color temperature points are left out. So are
+     * items that voice control may not change.
+     * <p>
+     * A relative change or a new value applies to the setpoints among the matches if there are any. Of the points of
+     * one
+     * equipment, it applies to the ones whose labels the device word covers best, e.g. "Volume" rather than "Slave
+     * Volume" of a speaker. A new value only applies to items that take a number. A relative change leaves out items
+     * with an unknown state. There is nothing to change them relative to.
+     * <p>
+     * As for "all" requests, the matched items are commanded rather than a group containing them. Such a group may
+     * contain other items too. A group is only returned if none of its members matches, e.g. because they have no
+     * label.
+     *
+     * @param device word naming the items, or {@code null} to select them by the intent alone
+     * @param location location group item
+     */
+    public List<Item> findInLocation(Intent intent, @Nullable String device, Locale locale, String location) {
+        checkLocale();
+        LanguageSupport language = LanguageRegistry.forLocale(locale);
+        List<QueryTerm> deviceTerms = device != null ? extractQueryTerms(locale, intent, device, null, null)
+                : List.of();
+        boolean temperature = device != null && language.namesTemperature(device);
+        boolean relative = intent == Intent.INCREASE || intent == Intent.DECREASE;
+        Map<Item, Float> coverageByItem = new LinkedHashMap<>();
+        for (IndexedItem indexed : index.values()) {
+            Item item = itemRegistry.get(indexed.itemName());
+            if (item == null || !isBelowGroup(item, location, Integer.MAX_VALUE) || !isIntentCompatible(intent, item)
+                    || itemPermissionResolver.getPermission(item) != ItemPermission.READ_WRITE
+                    || item.getTags().contains("Measurement") || item.getTags().contains("Status")
+                    || isColorTemperature(item, language) || (!temperature && isLabeledTemperature(item, language))
+                    || (relative && item.getState() instanceof UnDefType)
+                    || (intent == Intent.SET_VALUE && !acceptsNumber(item))
+                    || (device != null && targetEvidence(deviceTerms, indexed.namingTokens()) == 0.0f)) {
+                continue;
+            }
+            coverageByItem.put(item, coverage(deviceTerms, indexed.labelTokens()));
+        }
+        if (relative || intent == Intent.SET_VALUE) {
+            // E.g. "Heat Setpoint" rather than "Temperature Calibration"
+            if (coverageByItem.keySet().stream().anyMatch(SemanticItemIndex::isSetpoint)) {
+                coverageByItem.keySet().removeIf(item -> !isSetpoint(item));
+            }
+            Map<String, Float> bestByEquipment = new HashMap<>();
+            coverageByItem.forEach((item, coverage) -> bestByEquipment.merge(equipmentOf(item), coverage, Math::max));
+            coverageByItem.entrySet()
+                    .removeIf(entry -> !entry.getValue().equals(bestByEquipment.get(equipmentOf(entry.getKey()))));
+        }
+        Set<Item> matches = coverageByItem.keySet();
+        return matches.stream()
+                .filter(item -> !(item instanceof GroupItem group)
+                        || matches.stream().noneMatch(member -> isBelowGroup(member, group.getName(), MAX_GROUP_DEPTH)))
+                .toList();
+    }
+
+    /**
+     * Returns the name of the equipment the item is a point of, or the item's own name if it is none.
+     */
+    private String equipmentOf(Item item) {
+        for (String groupName : item.getGroupNames()) {
+            Item group = itemRegistry.get(groupName);
+            if (group != null && isEquipmentItem(group, semanticTagRegistry)) {
+                return groupName;
+            }
+        }
+        return item.getName();
+    }
+
+    private static boolean isSetpoint(Item item) {
+        return item.getTags().contains("Setpoint");
+    }
+
+    private static boolean acceptsNumber(Item item) {
+        Item effective = resolveEffectiveItem(item);
+        return effective != null && effective.getAcceptedCommandTypes().stream()
+                .anyMatch(type -> type == PercentType.class || type == DecimalType.class || type == QuantityType.class);
+    }
+
+    private static boolean isColorTemperature(Item item, LanguageSupport language) {
+        String label = item.getLabel();
+        return item.getTags().contains("ColorTemperature") || (label != null && language.namesColorTemperature(label));
+    }
+
+    /**
+     * The color temperature of a light is often labeled with an abbreviation only, e.g. "Hue Lamp 1 Temp". Setpoints
+     * have such labels too. This check therefore does not apply when the device is a temperature.
+     */
+    private static boolean isLabeledTemperature(Item item, LanguageSupport language) {
+        String label = item.getLabel();
+        return label != null && language.namesTemperature(label);
     }
 
     /**
@@ -869,11 +976,13 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             Set<String> targetTokens = document.targetTokens();
             Set<String> groundingTokens = new HashSet<>(targetTokens);
             groundingTokens.removeAll(locationTokens);
+            Set<String> namingTokens = new HashSet<>(document.namingTokens());
+            namingTokens.removeAll(locationTokens);
             Set<String> labelTokens = new HashSet<>();
             tokenizeInto(null, title, labelTokens);
             labelTokens.removeAll(locationTokens);
             target.put(itemName, new IndexedItem(itemName, docText, embedding, locationTokens, targetTokens,
-                    Set.copyOf(groundingTokens), Set.copyOf(labelTokens)));
+                    Set.copyOf(groundingTokens), Set.copyOf(namingTokens), Set.copyOf(labelTokens)));
         } catch (RuntimeException e) {
             // Do not keep a stale entry for an item that could not be reindexed
             target.remove(item.getName());

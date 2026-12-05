@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -27,6 +28,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -39,8 +41,11 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.PlayerItem;
 import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.types.CommandDescriptionBuilder;
 import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.StateDescriptionFragmentBuilder;
@@ -657,6 +662,178 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         locale.set(Locale.GERMAN);
         index.search(parsed, "Turn on the light in the kitchen", Locale.ENGLISH, 5, null);
         assertEquals(2 * indexed, embeddings.get());
+    }
+
+    @Test
+    public void findsAllMatchingItemsInALocation() {
+        GroupItem study = new GroupItem("SII_Study");
+        study.setLabel("Study");
+        study.addTag("Room");
+
+        GroupItem studyLights = new GroupItem("SII_Study_Lights", new SwitchItem("SII_Study_Lights_base"),
+                new GroupFunction.Equality());
+        studyLights.setLabel("Study Lights");
+        studyLights.addTag("Light");
+        studyLights.addGroupName("SII_Study");
+
+        SwitchItem deskLight = new SwitchItem("SII_Study_Desk_Light");
+        deskLight.setLabel("Desk Light");
+        deskLight.addTag("Light");
+        deskLight.addGroupName("SII_Study_Lights");
+
+        DimmerItem floorLamp = new DimmerItem("SII_Study_Floor_Lamp");
+        floorLamp.setLabel("Floor Lamp");
+        floorLamp.addTag("Control");
+        floorLamp.addTag("Light");
+        floorLamp.addGroupName("SII_Study");
+        floorLamp.setState(PercentType.ZERO);
+
+        DimmerItem ceilingLight = new DimmerItem("SII_Study_Ceiling_Light");
+        ceilingLight.setLabel("Ceiling Light");
+        ceilingLight.addTag("Light");
+        ceilingLight.addGroupName("SII_Study");
+        ceilingLight.setState(new PercentType(40));
+
+        SwitchItem readingLamp = new SwitchItem("SII_Study_Reading_Lamp");
+        readingLamp.setLabel("Reading Lamp");
+        readingLamp.addTag("Lightbulb");
+        readingLamp.addGroupName("SII_Study");
+
+        GroupItem shelfLights = new GroupItem("SII_Study_Shelf_Lights", new SwitchItem("SII_Study_Shelf_Lights_base"));
+        shelfLights.setLabel("Shelf Lights");
+        shelfLights.addTag("Light");
+        shelfLights.addGroupName("SII_Study");
+
+        SwitchItem shelfLight = new SwitchItem("SII_Study_Shelf_Light_1");
+        shelfLight.addGroupName("SII_Study_Shelf_Lights");
+
+        GroupItem wallSwitch = new GroupItem("SII_Study_Wall_Switch");
+        wallSwitch.setLabel("Wall Light");
+        wallSwitch.addTag("Lightbulb");
+        wallSwitch.addGroupName("SII_Study");
+
+        SwitchItem childLock = new SwitchItem("SII_Study_Child_Lock");
+        childLock.setLabel("Child Lock");
+        childLock.addTag("Switch");
+        childLock.addGroupName("SII_Study_Wall_Switch");
+
+        DimmerItem barLevel = new DimmerItem("SII_Study_Light_Bar_Level");
+        barLevel.setLabel("Color Level Control");
+        barLevel.addTag("Point");
+        barLevel.addGroupName("SII_Study");
+
+        DimmerItem lampTemperature = new DimmerItem("SII_Study_Lamp_Temp");
+        lampTemperature.setLabel("Lamp Temp");
+        lampTemperature.addTag("Light");
+        lampTemperature.addGroupName("SII_Study");
+
+        DimmerItem ceilingColorTemperature = new DimmerItem("SII_Study_Ceiling_Color_Temperature");
+        ceilingColorTemperature.setLabel("Ceiling Light Color");
+        ceilingColorTemperature.addTag("Control");
+        ceilingColorTemperature.addTag("ColorTemperature");
+        ceilingColorTemperature.addGroupName("SII_Study");
+
+        DimmerItem barColorTemperature = new DimmerItem("SII_Study_Bar_Color_Temperature");
+        barColorTemperature.setLabel("Color Temperature");
+        barColorTemperature.addTag("Point");
+        barColorTemperature.addGroupName("SII_Study");
+
+        NumberItem temperature = new NumberItem("Number:Temperature", "SII_Study_Temperature", unitProvider);
+        temperature.setLabel("Temperature");
+        temperature.addTag("Measurement");
+        temperature.addTag("Temperature");
+        temperature.addGroupName("SII_Study");
+
+        NumberItem heatSetpoint = new NumberItem("Number:Temperature", "SII_Study_Heat_Setpoint", unitProvider);
+        heatSetpoint.setLabel("Heat Setpoint");
+        heatSetpoint.addTag("Setpoint");
+        heatSetpoint.addTag("Temperature");
+        heatSetpoint.addGroupName("SII_Study");
+        heatSetpoint.setState(new QuantityType<>("20 °C"));
+
+        NumberItem coolSetpoint = new NumberItem("Number:Temperature", "SII_Study_Cool_Setpoint", unitProvider);
+        coolSetpoint.setLabel("Cool Setpoint");
+        coolSetpoint.addTag("Setpoint");
+        coolSetpoint.addTag("Temperature");
+        coolSetpoint.addGroupName("SII_Study");
+        coolSetpoint.setState(new QuantityType<>("24 °C"));
+
+        NumberItem floorSetpoint = new NumberItem("Number:Temperature", "SII_Study_Floor_Setpoint", unitProvider);
+        floorSetpoint.setLabel("Floor Heating Setpoint");
+        floorSetpoint.addTag("Setpoint");
+        floorSetpoint.addTag("Temperature");
+        floorSetpoint.addGroupName("SII_Study");
+
+        NumberItem calibration = new NumberItem("Number:Temperature", "SII_Study_Calibration", unitProvider);
+        calibration.setLabel("Temperature Calibration");
+        calibration.addGroupName("SII_Study");
+        calibration.setState(new QuantityType<>("0 °C"));
+
+        NumberItem colorTemperature = new NumberItem("Number:Temperature", "SII_Study_Floor_Lamp_ColorTemperature",
+                unitProvider);
+        colorTemperature.setLabel("Floor Lamp");
+        colorTemperature.addGroupName("SII_Study");
+
+        GroupItem receiver = new GroupItem("SII_Study_Receiver");
+        receiver.setLabel("Receiver");
+        receiver.addTag("Receiver");
+        receiver.addGroupName("SII_Study");
+
+        DimmerItem volume = new DimmerItem("SII_Study_Volume");
+        volume.setLabel("Volume");
+        volume.addTag("Point");
+        volume.addGroupName("SII_Study_Receiver");
+        volume.setState(new PercentType(20));
+
+        DimmerItem slaveVolume = new DimmerItem("SII_Study_Slave_Volume");
+        slaveVolume.setLabel("Slave Volume");
+        slaveVolume.addTag("Point");
+        slaveVolume.addGroupName("SII_Study_Receiver");
+        slaveVolume.setState(new PercentType(20));
+
+        PlayerItem player = new PlayerItem("SII_Study_Player");
+        player.setLabel("Speaker");
+        player.addTag("Control");
+        player.addTag("MediaControl");
+        player.addGroupName("SII_Study");
+
+        SwitchItem hallLight = new SwitchItem("SII_Hall_Light");
+        hallLight.setLabel("Hall Light");
+        hallLight.addTag("Light");
+
+        registerItems(new TestItemProvider().add(study).add(studyLights).add(deskLight).add(floorLamp).add(ceilingLight)
+                .add(readingLamp).add(shelfLights).add(shelfLight).add(wallSwitch).add(childLock).add(barLevel)
+                .add(lampTemperature).add(ceilingColorTemperature).add(barColorTemperature).add(temperature)
+                .add(heatSetpoint).add(coolSetpoint).add(floorSetpoint).add(calibration).add(colorTemperature)
+                .add(receiver).add(volume).add(slaveVolume).add(player).add(hallLight));
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        // The desk light is switched rather than its group. The shelf lights have no label, so their group is
+        // switched. Left out are color temperatures, the child lock of the wall light, and an item with "light" only
+        // in its name.
+        Set<String> lights = Set.of("SII_Study_Desk_Light", "SII_Study_Floor_Lamp", "SII_Study_Ceiling_Light",
+                "SII_Study_Reading_Lamp", "SII_Study_Shelf_Lights");
+        assertEquals(lights, names(index.findInLocation(Intent.TURN_ON, "light", Locale.ENGLISH, "SII_Study")));
+        assertEquals(lights, names(index.findInLocation(Intent.TURN_ON, "licht", Locale.GERMAN, "SII_Study")));
+        // Only dimmers can be made brighter. Only the ceiling light's label names a light. The floor lamp is another
+        // device and is kept too. The lamp temperature is left out.
+        assertEquals(Set.of("SII_Study_Floor_Lamp", "SII_Study_Ceiling_Light"),
+                names(index.findInLocation(Intent.INCREASE, "light", Locale.ENGLISH, "SII_Study")));
+        // Left out are the thermometer, the color temperatures, the calibration, which is no setpoint, and the floor
+        // heating setpoint, whose state is unknown
+        assertEquals(Set.of("SII_Study_Heat_Setpoint", "SII_Study_Cool_Setpoint"),
+                names(index.findInLocation(Intent.INCREASE, "temperature", Locale.ENGLISH, "SII_Study")));
+        assertEquals(Set.of("SII_Study_Volume"),
+                names(index.findInLocation(Intent.INCREASE, "volume", Locale.ENGLISH, "SII_Study")));
+        assertEquals(Set.of("SII_Study_Player"),
+                names(index.findInLocation(Intent.PAUSE, null, Locale.ENGLISH, "SII_Study")));
+        assertTrue(index.findInLocation(Intent.TURN_ON, "light", Locale.ENGLISH, "SII_Unknown").isEmpty());
+    }
+
+    private static Set<String> names(List<Item> items) {
+        return items.stream().map(Item::getName).collect(Collectors.toSet());
     }
 
     private static TextEmbedder uniformEmbedder() {

@@ -20,6 +20,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.voice.glinerhli.internal.Intent;
+import org.openhab.voice.glinerhli.internal.ShortCommand;
 
 /**
  * Language-specific NLP rules for Stage 1 fallback intent/quantifier resolution, Stage 2 lexical matching, and Stage 3
@@ -86,7 +87,8 @@ public interface LanguageSupport {
     Intent resolveFallbackIntent(@Nullable String actionPhrase, @Nullable String commandValue, String utterance);
 
     /**
-     * Normalizes localized decimal separators and spoken unit words into a form parseable by openHAB types.
+     * Normalizes localized decimal separators, spelled-out numbers up to 100 and spoken unit words into a form
+     * parseable by openHAB types.
      */
     String normalizeValue(String rawValue);
 
@@ -110,4 +112,21 @@ public interface LanguageSupport {
      * Adds the words of all synonyms of the given words to them.
      */
     Set<String> expandSemanticTokens(Set<String> words);
+
+    /**
+     * Returns the short command the whole utterance consists of, e.g. "lights off" or "lights 30%", or {@code null} if
+     * it is none.
+     */
+    @Nullable
+    ShortCommand shortCommand(String utterance);
+
+    /**
+     * Returns {@code true} if the item label names a color temperature, e.g. "Color Temperature".
+     */
+    boolean namesColorTemperature(String label);
+
+    /**
+     * Returns {@code true} if the item label names a temperature, also abbreviated, e.g. "Hue Lamp 1 Temp".
+     */
+    boolean namesTemperature(String label);
 }

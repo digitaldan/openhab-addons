@@ -66,6 +66,7 @@ Some examples:
 | Ask about media          | "What song is playing in the kitchen?"        | "Wer ist der Interpret im Büro?"                   |
 
 Questions are answered with the current state of the Item, e.g. "Office Window is open", and never change anything.
+Numbers up to 100 can also be written out, e.g. "thirty percent", as speech-to-text services often do.
 
 ### When a Request Is Not Executed
 
@@ -73,7 +74,8 @@ A wrong action is worse than none, so the interpreter rather declines a request 
 A request is not executed when:
 
 - it is a statement rather than a request or question, e.g. "It is too dark in the kitchen";
-- it only names a room but no device, e.g. "Turn it off" or "Lights";
+- it only names a room but no device, e.g. "Turn it off";
+- it only names a device but no action, e.g. "Lights", unless it is one of the [short commands](#short-commands);
 - the named room or device does not exist, e.g. "Turn on the lights in the attic" when you have no attic;
 - several Items match equally well, e.g. "Turn off the heating" with heating in several rooms;
 - it is not about your home, e.g. "How warm is the sun?" or "Tell me a joke";
@@ -95,6 +97,44 @@ For example, "Turn off the heating" turns off the heating in that room.
 - If nothing in the room you are in matches the device you name, all Items are searched.
 - "Turn off all lights" applies to the whole home unless you name a room or say "here".
 - If several Items in the room match equally well, the request is declined.
+
+#### Short Commands
+
+In the room you are in, a few short commands apply to all matching Items of that room:
+
+| What it does                          | English                                  | German                                                               |
+| ------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------- |
+| Lights off if any is on, otherwise on | "Lights", "Light"                        | "Licht"                                                              |
+| Lights on or off                      | "Light(s) on", "Light(s) off"            | "Licht an", "Licht ein", "Licht aus"                                 |
+| Make the lights brighter              | "(Make it) brighter"                     | "(Mach es) heller", "Mach das Licht heller"                          |
+| Make the lights darker                | "(Make it) darker", "Dim (the) light(s)" | "(Mach es) dunkler", "Mach das Licht dunkler", "Licht dimmen"        |
+| Set the lights                        | "Lights 30%", "Set the lights to 30%"    | "Licht (auf) 30 Prozent", "Stell das Licht auf 30 Prozent"           |
+| Pause media                           | "Stop", "Pause"                          | "Stopp", "Stop", "Pause"                                             |
+| Resume media                          | "Play", "Resume"                         | "Weiter", "Fortsetzen"                                               |
+| Skip a track                          | "Next", "Previous"                       | "Nächster", "Vorheriger", "Zurück"                                   |
+| Change the volume                     | "Louder", "Quieter"                      | "Lauter", "Leiser"                                                   |
+| Set the volume                        | "Volume 50%", "Set the volume to 50%"    | "Lautstärke (auf) 50 Prozent", "Stell die Lautstärke auf 50 Prozent" |
+| Change the temperature setpoint       | "(Make it) warmer", "(Make it) cooler"   | "(Mach es) wärmer", "(Mach es) kühler", "(Mach es) kälter"           |
+
+- Items are found by their own label and tags, not by their equipment or Item name.
+- Measurements, status Items and Items you may not change by voice are left out.
+- Items tagged `ColorTemperature` or labeled as a color temperature, e.g. "Color Temperature", are left out.
+  Items with "temp" in their label usually set the color temperature too.
+  Only the temperature commands use them.
+- The brightness, volume and temperature commands change Items by one step.
+  They prefer setpoints.
+  Of the Items of one device, they change the ones whose labels match best.
+  For example, "Louder" changes the "Volume" of a speaker rather than its "Slave Volume".
+  Items whose state is unknown are left out.
+- Lights that are off are left out by these commands.
+  If all of them are off, "Brighter" turns them all up and "Darker" is declined.
+  The same applies to volumes at 0 %.
+- "Lights 30%" and "Volume 50%" set the Items to that percentage, also lights that are off.
+  Like the commands above, they change only the best matching Items of a device.
+  Without a percentage, e.g. "Lights 30", the request is handled as a normal request.
+- If no Item in the room matches, the command is declined.
+- Short commands only work as listed and only when the room you are in is known.
+  "Light 2 off" is a normal request.
 
 ## Combining Interpreters
 
