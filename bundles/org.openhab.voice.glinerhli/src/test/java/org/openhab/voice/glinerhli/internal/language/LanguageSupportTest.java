@@ -20,6 +20,8 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.voice.glinerhli.internal.Intent;
+import org.openhab.voice.glinerhli.internal.ShortCommand;
 
 /**
  * Tests for the {@link LanguageSupport} rules used to distrust statements and to ground utterances on item metadata.
@@ -89,6 +91,7 @@ class LanguageSupportTest {
     void resolvesSynonymPhrasesComparativesAndCompoundNouns() {
         assertTrue(english.synonyms("music", false).contains(List.of("playback")));
         assertTrue(english.synonyms("warmer", false).contains(List.of("temperature")));
+        assertTrue(english.synonyms("light", false).contains(List.of("lightbulb")));
         assertTrue(german.synonyms("wohnzimmer", false).contains(List.of("living", "room")));
         assertTrue(german.synonyms("deckenlicht", false).contains(List.of("ceiling", "light")));
         assertTrue(german.synonyms("luftfeuchtigkeit", false).contains(List.of("humidity")));
@@ -111,5 +114,76 @@ class LanguageSupportTest {
         assertTrue(english.synonyms("warm", true).contains(List.of("temperature")));
         assertTrue(german.synonyms("kalt", true).contains(List.of("temperature")));
         assertTrue(english.expandSemanticTokens(Set.of("music")).contains("speaker"));
+    }
+
+    @Test
+    void recognizesShortCommandsOnlyAsTheWholeUtterance() {
+        assertEquals(new ShortCommand(Intent.TOGGLE, "light"), english.shortCommand("Lights"));
+        assertEquals(new ShortCommand(Intent.TURN_OFF, "light"), english.shortCommand("Lights off, please."));
+        assertEquals(new ShortCommand(Intent.PAUSE, null), english.shortCommand("Stop!"));
+        assertEquals(new ShortCommand(Intent.INCREASE, "temperature"), english.shortCommand("Make it warmer"));
+        assertEquals(new ShortCommand(Intent.INCREASE, "light"), english.shortCommand("Make it brighter."));
+        assertEquals(new ShortCommand(Intent.DECREASE, "light"), english.shortCommand("Dim the lights"));
+        assertNull(english.shortCommand("Turn off the lights"));
+        assertNull(english.shortCommand("Stop the music"));
+        // Numbers and values are part of the utterance
+        assertNull(english.shortCommand("Light 2 off"));
+        assertNull(english.shortCommand("Lights 2"));
+        assertNull(english.shortCommand("Lights 2 50%"));
+
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "light", "50%"), english.shortCommand("Lights 50%."));
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "light", "30 %"),
+                english.shortCommand("Lights thirty percent, please"));
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "light", "100 %"),
+                english.shortCommand("Set the lights to one hundred percent"));
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "volume", "25 %"),
+                english.shortCommand("Volume twenty-five percent"));
+
+        assertEquals(new ShortCommand(Intent.TURN_ON, "licht"), german.shortCommand("Licht an"));
+        assertEquals(new ShortCommand(Intent.NEXT, null), german.shortCommand("Nächster, bitte"));
+        assertEquals(new ShortCommand(Intent.NEXT, null), german.shortCommand("Naechster"));
+        assertEquals(new ShortCommand(Intent.DECREASE, "lautstärke"), german.shortCommand("Leiser"));
+        assertEquals(new ShortCommand(Intent.INCREASE, "licht"), german.shortCommand("Mach das Licht heller"));
+        assertEquals(new ShortCommand(Intent.DECREASE, "licht"), german.shortCommand("Licht dimmen"));
+        assertNull(german.shortCommand("Licht im Bad an"));
+        assertNull(german.shortCommand("Licht 1 aus"));
+
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "licht", "30 %"), german.shortCommand("Licht 30 Prozent"));
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "licht", "35 %"),
+                german.shortCommand("Licht auf fünfunddreißig Prozent"));
+        assertEquals(new ShortCommand(Intent.SET_VALUE, "lautstärke", "50%"),
+                german.shortCommand("Stell die Lautstärke auf 50%"));
+    }
+
+    @Test
+    void readsSpelledOutNumbers() {
+        assertEquals("0 %", english.normalizeValue("zero percent"));
+        assertEquals("7", english.normalizeValue("Seven"));
+        assertEquals("19 °C", english.normalizeValue("nineteen degrees celsius"));
+        assertEquals("40 %", english.normalizeValue("forty percent"));
+        assertEquals("99", english.normalizeValue("ninety nine"));
+        assertEquals("100 %", english.normalizeValue("a hundred percent"));
+
+        assertEquals("1", german.normalizeValue("eins"));
+        assertEquals("12 %", german.normalizeValue("zwölf Prozent"));
+        assertEquals("21 °C", german.normalizeValue("einundzwanzig Grad Celsius"));
+        assertEquals("30", german.normalizeValue("dreissig"));
+        assertEquals("100 %", german.normalizeValue("einhundert Prozent"));
+        // "ein" alone is an article
+        assertEquals("ein", german.normalizeValue("ein"));
+    }
+
+    @Test
+    void recognizesColorTemperatureLabels() {
+        assertTrue(english.namesColorTemperature("Color Temperature"));
+        assertTrue(english.namesColorTemperature("Ceiling Light Colour Temp"));
+        assertFalse(english.namesColorTemperature("Temperature Setpoint"));
+        assertTrue(english.namesTemperature("Hue Lamp 1 Temp"));
+        assertFalse(english.namesTemperature("Floor Lamp"));
+
+        assertTrue(german.namesColorTemperature("Farbtemperatur"));
+        assertTrue(german.namesColorTemperature("Color Temperature"));
+        assertFalse(german.namesColorTemperature("Solltemperatur"));
+        assertTrue(german.namesTemperature("Solltemperatur"));
     }
 }
