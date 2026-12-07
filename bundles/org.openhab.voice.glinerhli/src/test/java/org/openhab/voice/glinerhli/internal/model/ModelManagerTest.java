@@ -200,4 +200,15 @@ class ModelManagerTest {
         assertFalse(ModelManager.declaresExternalData(Files.writeString(modelDir.resolve("broken.json"), "{"),
                 "onnx/model.onnx"));
     }
+
+    @Test
+    void declaresNoExternalDataForMissingOrUnexpectedConfig() throws IOException {
+        assertFalse(ModelManager.declaresExternalData(modelDir.resolve("missing.json"), "onnx/model.onnx"));
+        for (String json : new String[] { "", "{}", "{\"transformers.js_config\": {}}",
+                "{\"transformers.js_config\": \"invalid\"}",
+                "{\"transformers.js_config\": {\"use_external_data_format\": {\"model.onnx\": \"yes\"}}}" }) {
+            Path configJson = Files.writeString(modelDir.resolve("config.json"), json);
+            assertFalse(ModelManager.declaresExternalData(configJson, "onnx/model.onnx"), json);
+        }
+    }
 }
