@@ -19,6 +19,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.voice.glinerhli.internal.Intent;
 import org.openhab.voice.glinerhli.internal.ShortCommand;
 
@@ -121,6 +122,13 @@ public interface LanguageSupport {
     ShortCommand shortCommand(String utterance);
 
     /**
+     * Returns the open or close command the utterance consists of, e.g. "close the blinds", or {@code null}. "Close all
+     * blinds" returns {@code null}.
+     */
+    @Nullable
+    ShortCommand openCloseCommand(String utterance);
+
+    /**
      * Returns {@code true} if the item label names a color temperature, e.g. "Color Temperature".
      */
     boolean namesColorTemperature(String label);
@@ -129,4 +137,9 @@ public interface LanguageSupport {
      * Returns {@code true} if the item label names a temperature, also abbreviated, e.g. "Hue Lamp 1 Temp".
      */
     boolean namesTemperature(String label);
+
+    /**
+     * Returns the lowercase words of an "On" or "Off" option label, e.g. "aus". English words are always included.
+     */
+    Set<String> onOffWords(OnOffType state);
 }

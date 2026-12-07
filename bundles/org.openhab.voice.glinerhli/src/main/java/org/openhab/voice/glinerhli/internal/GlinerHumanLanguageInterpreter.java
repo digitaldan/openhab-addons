@@ -353,7 +353,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
 
     /**
      * Runs Stage 1 (intent and slot extraction) and Stage 2 (item retrieval) on the active engines. A short command
-     * in a known location skips both.
+     * in a known location skips both. So does opening or closing something in that location.
      *
      * @return the parsed utterance and at least one item to apply it to
      */
@@ -381,6 +381,10 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
                 ShortCommand shortCommand = LanguageRegistry.forLocale(locale).shortCommand(text);
                 if (shortCommand != null) {
                     return retrieveInLocation(locale, text, shortCommand, speakerLocation, engines);
+                }
+                Retrieval openClose = retrieveOpenCloseInLocation(locale, text, speakerLocation, engines);
+                if (openClose != null) {
+                    return openClose;
                 }
             }
 
@@ -438,6 +442,25 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         }
         return new Retrieval(new ParsedUtterance(intent, 1.0f, shortCommand.device(), null, shortCommand.value(), true),
                 items);
+    }
+
+    /**
+     * Finds the items in the location to open or close, e.g. for "close the blinds". Returns {@code null} if none
+     * matches.
+     */
+    private @Nullable Retrieval retrieveOpenCloseInLocation(Locale locale, String text, String location,
+            EngineBundle engines) {
+        ShortCommand command = LanguageRegistry.forLocale(locale).openCloseCommand(text);
+        if (command == null) {
+            return null;
+        }
+        List<Item> items = engines.itemIndex().findInLocation(command.intent(), command.device(), locale, location);
+        if (logger.isDebugEnabled()) {
+            logger.debug("Open/close command '{}' in {}: {}", text, location,
+                    items.stream().map(Item::getName).toList());
+        }
+        return items.isEmpty() ? null
+                : new Retrieval(new ParsedUtterance(command.intent(), 1.0f, command.device(), null, null, true), items);
     }
 
     /**

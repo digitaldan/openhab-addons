@@ -156,6 +156,37 @@ class LanguageSupportTest {
     }
 
     @Test
+    void recognizesOpeningAndClosingWhatTheUtteranceNames() {
+        assertEquals(new ShortCommand(Intent.CLOSE, "blinds"), english.openCloseCommand("Close the blinds."));
+        assertEquals(new ShortCommand(Intent.OPEN, "shades"), english.openCloseCommand("Open shades, please"));
+        assertEquals(new ShortCommand(Intent.CLOSE, "garage door"), english.openCloseCommand("Shut the garage door"));
+        assertEquals(new ShortCommand(Intent.OPEN, "kitchen blinds"),
+                english.openCloseCommand("Raise the kitchen blinds"));
+        assertEquals(new ShortCommand(Intent.CLOSE, "blinds"), english.openCloseCommand("Closed blinds."));
+        assertEquals(new ShortCommand(Intent.OPEN, "shades"), english.openCloseCommand("Opened the shades"));
+        assertNull(english.openCloseCommand("Close all the blinds"));
+        assertNull(english.openCloseCommand("Close blinds 2"));
+        assertNull(english.openCloseCommand("Open the blinds to 50%"));
+        assertNull(english.openCloseCommand("Is the garage door open?"));
+        assertNull(english.openCloseCommand("Close"));
+
+        assertEquals(new ShortCommand(Intent.CLOSE, "rollläden"), german.openCloseCommand("Rollläden runter"));
+        assertEquals(new ShortCommand(Intent.OPEN, "jalousien"), german.openCloseCommand("Mach die Jalousien auf"));
+        assertEquals(new ShortCommand(Intent.OPEN, "rollläden im wohnzimmer"),
+                german.openCloseCommand("Fahr die Rollläden im Wohnzimmer hoch"));
+        assertEquals(new ShortCommand(Intent.CLOSE, "garagentor"), german.openCloseCommand("Schließe das Garagentor"));
+        assertEquals(new ShortCommand(Intent.CLOSE, "rollos"), german.openCloseCommand("Macht die Rollos zu"));
+        assertEquals(new ShortCommand(Intent.CLOSE, "rollläden"), german.openCloseCommand("Rollläden runterfahren"));
+        assertEquals(new ShortCommand(Intent.OPEN, "jalousien"), german.openCloseCommand("Öffnet die Jalousien"));
+        assertNull(german.openCloseCommand("Sind die Rollläden zu"));
+        assertNull(german.openCloseCommand("Alle Rollläden runter"));
+        assertNull(german.openCloseCommand("Rollladen 2 hoch"));
+        assertNull(german.openCloseCommand("Schließ das Garagentor auf"));
+        assertNull(german.openCloseCommand("Das Garagentor ist auf"));
+        assertNull(german.openCloseCommand("Die Rollläden sind noch auf"));
+    }
+
+    @Test
     void readsSpelledOutNumbers() {
         assertEquals("0 %", english.normalizeValue("zero percent"));
         assertEquals("7", english.normalizeValue("Seven"));

@@ -110,6 +110,28 @@ class CommandMapperTest {
     }
 
     @Test
+    void switchesThroughAnOnOrOffOption() throws InterpretationException {
+        StringItem mode = spy(new StringItem("ThermostatMode"));
+        var modeDesc = CommandDescriptionBuilder.create().withCommandOption(new CommandOption("off", "Off"))
+                .withCommandOption(new CommandOption("heat", "Heat")).build();
+        doReturn(modeDesc).when(mode).getCommandDescription(Locale.ENGLISH);
+        ParsedUtterance turnOff = new ParsedUtterance(Intent.TURN_OFF, 0.9f, "thermostat", null, null, false);
+        ParsedUtterance turnOn = new ParsedUtterance(Intent.TURN_ON, 0.9f, "thermostat", null, null, false);
+
+        assertEquals(new StringType("off"), mapper.mapCommand(turnOff, mode, Locale.ENGLISH));
+        assertThrows(InterpretationException.class, () -> mapper.mapCommand(turnOn, mode, Locale.ENGLISH));
+
+        // By the localized label of the option
+        NumberItem systemMode = spy(new NumberItem("SystemMode"));
+        var systemModeDesc = StateDescriptionFragmentBuilder.create()
+                .withOptions(List.of(new StateOption("0", "Aus"), new StateOption("4", "Heizen"))).build()
+                .toStateDescription();
+        doReturn(systemModeDesc).when(systemMode).getStateDescription(Locale.GERMAN);
+
+        assertEquals(new DecimalType(0), mapper.mapCommand(turnOff, systemMode, Locale.GERMAN));
+    }
+
+    @Test
     void mapsDimmerPercentWithGermanUnitAndRejectsInvalidPercentages() throws InterpretationException {
         DimmerItem dimmer = new DimmerItem("LivingRoomLight");
 

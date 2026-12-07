@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.voice.glinerhli.internal.Intent;
 import org.openhab.voice.glinerhli.internal.ShortCommand;
 
@@ -66,8 +67,8 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
                 entry(Intent.QUERY_STATE, keywords("status|what|how|check|how\\s+much")), //
                 entry(Intent.SET_VALUE, keywords("set|change")), //
                 entry(Intent.INCREASE,
-                        keywords("increase|brighter|brighten|warmer|louder|turn\\s+up|raise\\s+temp\\w*")), //
-                entry(Intent.DECREASE, keywords("dim\\w*|lower|cooler|darker|quieter|decrease|turn\\s+down")), //
+                        keywords("increase|brighter|brighten|warmer|hotter|louder|turn\\s+up|raise\\s+temp\\w*")), //
+                entry(Intent.DECREASE, keywords("dim\\w*|lower|cooler|colder|darker|quieter|decrease|turn\\s+down")), //
                 entry(Intent.TOGGLE, keywords("toggl\\w*")), //
                 entry(Intent.STOP, keywords("stopp?\\w*|halt")), //
                 entry(Intent.PAUSE, keywords("paus\\w*")), //
@@ -82,7 +83,7 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
                 Pattern.compile(
                         "(?iu)^\\s*(is|are|was|were|does|do|did|has|have|which|who|where|when|why|tell\\s+me|show\\s+me)\\b"), //
                 keywords("to"), //
-                keywords("brighter|warmer|louder|cooler|darker|quieter|by"), //
+                keywords("brighter|warmer|hotter|louder|cooler|colder|darker|quieter|by"), //
                 COLORS);
     }
 
@@ -208,6 +209,11 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
 
     private static final Set<String> POLITE_WORDS = Set.of("please");
 
+    // Speech recognition often adds an ending, e.g. "Closed the blinds"
+    private static final List<Pattern> OPEN_CLOSE_COMMANDS = List.of(Pattern.compile(
+            "(?:(?<open>open|opens|opened|opening|raise|raises|raised|raising)|(?<close>close|closes|closed|closing|shut|shuts|lower|lowers|lowered|lowering)) "
+                    + "(?:the )?(?<device>\\p{L}{2,}(?: \\p{L}{2,})*)"));
+
     private static final Pattern COLOR_TEMPERATURE = Pattern.compile("(?iu)colou?r.*temp|temp.*colou?r");
     private static final Pattern TEMPERATURE = Pattern.compile("(?iu)\\btemp");
 
@@ -232,6 +238,11 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
     }
 
     @Override
+    protected List<Pattern> openCloseCommands() {
+        return OPEN_CLOSE_COMMANDS;
+    }
+
+    @Override
     public boolean namesColorTemperature(String label) {
         return COLOR_TEMPERATURE.matcher(label).find();
     }
@@ -239,6 +250,11 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
     @Override
     public boolean namesTemperature(String label) {
         return TEMPERATURE.matcher(label).find();
+    }
+
+    @Override
+    public Set<String> onOffWords(OnOffType state) {
+        return state == OnOffType.ON ? Set.of("on") : Set.of("off");
     }
 
     @Override
