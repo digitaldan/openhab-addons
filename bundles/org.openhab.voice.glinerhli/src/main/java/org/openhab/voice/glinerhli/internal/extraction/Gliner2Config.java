@@ -13,14 +13,18 @@
 package org.openhab.voice.glinerhli.internal.extraction;
 
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.Nullable;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.annotations.SerializedName;
 
 /**
  * DTO of the {@code gliner2_config.json} file describing a GLiNER 2 ONNX model bundle.
@@ -30,16 +34,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *
  * @author Florian Hotze - Initial contribution
  */
-@JsonIgnoreProperties(ignoreUnknown = true)
-public record Gliner2Config(@JsonProperty("special_tokens") @Nullable Map<String, Long> specialTokens,
-        @JsonProperty("onnx_files") @Nullable Map<String, OnnxFiles> onnxFiles) {
+public record Gliner2Config(@SerializedName("special_tokens") @Nullable Map<String, Long> specialTokens,
+        @SerializedName("onnx_files") @Nullable Map<String, OnnxFiles> onnxFiles) {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final Gson GSON = new Gson();
 
     /**
      * Repository-relative paths of the ONNX files of a precision variant.
      */
-    @JsonIgnoreProperties(ignoreUnknown = true)
     public record OnnxFiles(@Nullable String encoder, @Nullable String boundary, @Nullable String classifier) {
     }
 
@@ -49,7 +51,14 @@ public record Gliner2Config(@JsonProperty("special_tokens") @Nullable Map<String
      * @throws IOException if the file cannot be read or parsed
      */
     public static Gliner2Config read(Path configPath) throws IOException {
-        return OBJECT_MAPPER.readValue(configPath.toFile(), Gliner2Config.class);
+        try (Reader reader = Files.newBufferedReader(configPath)) {
+            if (!(JsonParser.parseReader(reader) instanceof JsonObject json)) {
+                throw new IOException("Not a JSON object: " + configPath);
+            }
+            return GSON.fromJson(json, Gliner2Config.class);
+        } catch (JsonParseException e) {
+            throw new IOException("Invalid configuration file: " + configPath, e);
+        }
     }
 
     /**

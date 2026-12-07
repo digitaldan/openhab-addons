@@ -14,6 +14,7 @@ package org.openhab.voice.glinerhli.internal.model;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Reader;
 import java.net.URI;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -43,8 +44,11 @@ import org.openhab.voice.glinerhli.internal.extraction.GlinerMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * Resolves local model storage paths and optionally downloads missing GLiNER and ONNX embedding model artifacts from
@@ -63,7 +67,6 @@ public class ModelManager {
     private static final Duration HEAD_TIMEOUT = Duration.ofSeconds(20);
     /** Aborts a download once no data arrives for this long, without limiting the total download time. */
     private static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofSeconds(60);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final Logger logger = LoggerFactory.getLogger(ModelManager.class);
     private final HttpClient httpClient;
@@ -347,19 +350,18 @@ public class ModelManager {
         if (!Files.isRegularFile(configJsonPath)) {
             return false;
         }
-        try {
-            JsonNode root = OBJECT_MAPPER.readTree(configJsonPath.toFile());
-            JsonNode externalMap = root.path("transformers.js_config").path("use_external_data_format");
-            if (externalMap.isObject()) {
+        try (Reader reader = Files.newBufferedReader(configJsonPath)) {
+            if (JsonParser.parseReader(reader) instanceof JsonObject root
+                    && root.get("transformers.js_config") instanceof JsonObject jsConfig
+                    && jsConfig.get("use_external_data_format") instanceof JsonObject externalMap) {
                 String fileName = Path.of(normalizedModelRelPath).getFileName().toString();
-                JsonNode byName = externalMap.get(fileName);
-                JsonNode byRelPath = externalMap.get(normalizedModelRelPath);
-                JsonNode entry = byName != null ? byName : byRelPath;
-                if (entry != null) {
-                    return (entry.isBoolean() && entry.asBoolean()) || (entry.isNumber() && entry.asInt() > 0);
+                JsonElement byName = externalMap.get(fileName);
+                JsonElement entry = byName != null ? byName : externalMap.get(normalizedModelRelPath);
+                if (entry instanceof JsonPrimitive value) {
+                    return (value.isBoolean() && value.getAsBoolean()) || (value.isNumber() && value.getAsInt() > 0);
                 }
             }
-        } catch (IOException e) {
+        } catch (IOException | JsonParseException e) {
             // Optional hint only; fallback HEAD probe still detects companion shards
         }
         return false;

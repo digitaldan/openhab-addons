@@ -186,4 +186,18 @@ class ModelManagerTest {
         IOException e = assertThrows(IOException.class, () -> modelManager.ensureModelsAvailable(config(false)));
         assertTrue(String.valueOf(e.getMessage()).contains("autoDownloadModels is disabled"), e.getMessage());
     }
+
+    @Test
+    void readsExternalDataFromModelConfig() throws IOException {
+        Path configJson = Files.writeString(modelDir.resolve("config.json"), """
+                {"transformers.js_config": {"use_external_data_format":
+                {"model.onnx": true, "onnx/model_q4.onnx": 1, "model_fp16.onnx": false}}}""");
+
+        assertTrue(ModelManager.declaresExternalData(configJson, "onnx/model.onnx"));
+        assertTrue(ModelManager.declaresExternalData(configJson, "onnx/model_q4.onnx"));
+        assertFalse(ModelManager.declaresExternalData(configJson, "onnx/model_fp16.onnx"));
+        assertFalse(ModelManager.declaresExternalData(configJson, "onnx/other.onnx"));
+        assertFalse(ModelManager.declaresExternalData(Files.writeString(modelDir.resolve("broken.json"), "{"),
+                "onnx/model.onnx"));
+    }
 }
