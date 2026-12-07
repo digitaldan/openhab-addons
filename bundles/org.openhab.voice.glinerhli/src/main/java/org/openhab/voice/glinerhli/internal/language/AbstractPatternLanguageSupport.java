@@ -152,6 +152,14 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
         return Set.of();
     }
 
+    /**
+     * Optional open and close command patterns, e.g. "close the blinds", with the groups "device" and "open" or
+     * "close".
+     */
+    protected List<Pattern> openCloseCommands() {
+        return List.of();
+    }
+
     @Override
     public boolean isAllQuantifier(@Nullable String quantifier) {
         return quantifier != null && allScopeKeywords.matcher(quantifier.trim()).find();
@@ -280,9 +288,7 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
 
     @Override
     public @Nullable ShortCommand shortCommand(String utterance) {
-        // Digits are kept. "Light 2 off" must not be taken for "light off".
-        String words = Arrays.stream(utterance.toLowerCase(locale).split("[^\\p{L}\\p{Nd}%]+"))
-                .filter(word -> !word.isEmpty() && !politeWords().contains(word)).collect(Collectors.joining(" "));
+        String words = shortCommandWords(utterance);
         ShortCommand command = shortCommands().get(words);
         if (command != null) {
             return command;
@@ -296,6 +302,32 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
             }
         }
         return null;
+    }
+
+    @Override
+    public @Nullable ShortCommand openCloseCommand(String utterance) {
+        // "Sind die Rollläden zu?" asks whether they are closed
+        if (isQuestion(utterance)) {
+            return null;
+        }
+        String words = shortCommandWords(utterance);
+        for (Pattern pattern : openCloseCommands()) {
+            Matcher matcher = pattern.matcher(words);
+            if (matcher.matches()) {
+                String device = matcher.group("device");
+                return allScopeKeywords.matcher(device).find() ? null
+                        : new ShortCommand(matcher.group("open") != null ? Intent.OPEN : Intent.CLOSE, device);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns the lowercase words without polite words. Digits are kept: "Light 2 off" is not "light off".
+     */
+    private String shortCommandWords(String utterance) {
+        return Arrays.stream(utterance.toLowerCase(locale).split("[^\\p{L}\\p{Nd}%]+"))
+                .filter(word -> !word.isEmpty() && !politeWords().contains(word)).collect(Collectors.joining(" "));
     }
 
     private static void addSynonyms(String word, Map<String, Set<String>> synonyms, Set<List<String>> target) {

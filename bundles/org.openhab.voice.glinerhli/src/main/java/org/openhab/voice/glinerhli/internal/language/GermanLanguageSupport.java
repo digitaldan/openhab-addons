@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.voice.glinerhli.internal.Intent;
 import org.openhab.voice.glinerhli.internal.ShortCommand;
 
@@ -301,6 +302,19 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
 
     private static final Set<String> POLITE_WORDS = Set.of("bitte");
 
+    private static final String OPEN_CLOSE_DEVICE = "(?:(?:der|die|das|den) )?(?<device>\\p{L}{2,}(?: \\p{L}{2,})*)";
+    private static final List<Pattern> OPEN_CLOSE_COMMANDS = List.of( //
+            // "Schließ das Garagentor auf" unlocks it
+            Pattern.compile("(?:(?<open>öffne|öffnet|öffnen|oeffne|oeffnet|oeffnen)"
+                    + "|(?<close>schließe|schließ|schließt|schließen|schliesse|schliess|schliesst|schliessen)) "
+                    + OPEN_CLOSE_DEVICE + "(?<! auf| ab| an)"), //
+            // Statements such as "Das Garagentor ist auf" are left out. So is "Schließ das Garagentor auf".
+            Pattern.compile(
+                    "(?!(?:.* )?(?:ist|sind|war|waren|bleibt|bleiben) )(?!(?:öffne|oeffne|schließ|schliess)\\p{L}* )"
+                            + "(?:(?:mach|mache|macht|machen|fahr|fahre|fahrt|fahren) )?" + OPEN_CLOSE_DEVICE
+                            + " (?:(?<open>auf|hoch|öffnen|oeffnen|aufmachen|hochfahren)"
+                            + "|(?<close>zu|runter|herunter|schließen|schliessen|zumachen|runterfahren|herunterfahren))"));
+
     // Labels may be in English as well
     private static final Pattern COLOR_TEMPERATURE = Pattern.compile("(?iu)farb\\w*temp|colou?r.*temp|temp.*colou?r");
     private static final Pattern TEMPERATURE = Pattern.compile("(?iu)temp");
@@ -326,6 +340,11 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
     }
 
     @Override
+    protected List<Pattern> openCloseCommands() {
+        return OPEN_CLOSE_COMMANDS;
+    }
+
+    @Override
     public boolean namesColorTemperature(String label) {
         return COLOR_TEMPERATURE.matcher(label).find();
     }
@@ -333,6 +352,11 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
     @Override
     public boolean namesTemperature(String label) {
         return TEMPERATURE.matcher(label).find();
+    }
+
+    @Override
+    public Set<String> onOffWords(OnOffType state) {
+        return state == OnOffType.ON ? Set.of("an", "ein", "on") : Set.of("aus", "off");
     }
 
     @Override

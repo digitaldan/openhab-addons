@@ -35,11 +35,13 @@ import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.library.items.ColorItem;
 import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.IncreaseDecreaseType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
+import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.CommandDescriptionBuilder;
 import org.openhab.core.types.CommandOption;
@@ -515,6 +517,74 @@ public class GlinerHumanLanguageInterpreterOSGiTest extends AbstractGlinerHliOSG
         InterpretationException e = assertThrows(InterpretationException.class,
                 () -> interpretIn(interpreter, "Lights 120%", "IT_Lounge"));
         assertFalse(e instanceof UnrecoverableInterpretationException);
+        assertTrue(eventPublisher.getCommandEvents().isEmpty());
+    }
+
+    @Test
+    public void opensAndClosesWhatTheUtteranceNamesInTheRoom() throws InterpretationException, ConversationException {
+        GroupItem office = new GroupItem("IT_Office");
+        office.setLabel("Office");
+        office.addTag("Office");
+
+        GroupItem garage = new GroupItem("IT_Garage");
+        garage.setLabel("Garage");
+        garage.addTag("Garage");
+
+        RollershutterItem officeShades = new RollershutterItem("IT_Office_Shades");
+        officeShades.setLabel("Office Shades");
+        officeShades.addGroupName("IT_Office");
+
+        RollershutterItem doorShade = new RollershutterItem("IT_Office_Door_Shade");
+        doorShade.setLabel("Door Shade");
+        doorShade.addGroupName("IT_Office");
+
+        SwitchItem officeLamp = new SwitchItem("IT_Office_Lamp");
+        officeLamp.setLabel("Lamp");
+        officeLamp.addTag("Light");
+        officeLamp.addGroupName("IT_Office");
+
+        RollershutterItem kitchenBlinds = new RollershutterItem("IT_Kitchen_Blinds");
+        kitchenBlinds.setLabel("Kitchen Blinds");
+        kitchenBlinds.addGroupName("IT_Kitchen");
+
+        RollershutterItem garageDoor = new RollershutterItem("IT_Garage_Door");
+        garageDoor.setLabel("Garage Door");
+        garageDoor.addTag("OpenLevel");
+        garageDoor.addGroupName("IT_Garage");
+
+        registerItems(new TestItemProvider().add(office).add(garage).add(officeShades).add(doorShade).add(officeLamp)
+                .add(kitchenBlinds).add(garageDoor));
+        // Stage 1 takes the words after "Close the" as the device. It understands nothing else.
+        IntentExtractor extractor = new IntentExtractor() {
+            @Override
+            public ParsedUtterance parse(Locale locale, String text, float confidenceThreshold) {
+                return text.startsWith("Close the ")
+                        ? new ParsedUtterance(Intent.CLOSE, 0.9f, text.substring("Close the ".length()), null, null,
+                                false)
+                        : new ParsedUtterance(null, 0.0f, null, null, null, false);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        GlinerHumanLanguageInterpreter interpreter = createInterpreter(extractor, uniformEmbedder(),
+                new GlinerHliConfiguration());
+
+        interpretIn(interpreter, "Close the shades", "IT_Office");
+        assertCommands(Map.of("IT_Office_Shades", UpDownType.DOWN, "IT_Office_Door_Shade", UpDownType.DOWN));
+        interpretIn(interpreter, "Open the office shades, please", "IT_Office");
+        assertCommands(Map.of("IT_Office_Shades", UpDownType.UP, "IT_Office_Door_Shade", UpDownType.UP));
+        interpretIn(interpreter, "Raise the door shade", "IT_Office");
+        assertCommands(Map.of("IT_Office_Door_Shade", UpDownType.UP));
+
+        // Nothing in the office has these names. Stage 1 finds them elsewhere.
+        interpretIn(interpreter, "Close the kitchen blinds", "IT_Office");
+        assertCommands(Map.of("IT_Kitchen_Blinds", UpDownType.DOWN));
+        interpretIn(interpreter, "Close the garage door", "IT_Office");
+        assertCommands(Map.of("IT_Garage_Door", UpDownType.DOWN));
+
+        assertThrows(InterpretationException.class, () -> interpretIn(interpreter, "Lower the volume", "IT_Office"));
         assertTrue(eventPublisher.getCommandEvents().isEmpty());
     }
 

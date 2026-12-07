@@ -43,6 +43,7 @@ import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.PlayerItem;
 import org.openhab.core.library.items.RollershutterItem;
+import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
@@ -519,9 +520,12 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
 
         assertTopMatch(index, new ParsedUtterance(Intent.CLOSE, 0.9f, "shade", null, null, false), "Close the shade",
                 "SII_Office", "SII_Shade_A");
+        assertEquals(Set.of("SII_Shade_A"),
+                names(index.findInLocation(Intent.CLOSE, "office shades", Locale.ENGLISH, "SII_Office")));
         // The ground floor has more shades than the one in the office
         assertTrue(index.search(new ParsedUtterance(Intent.CLOSE, 0.9f, "ground floor shade", null, null, false),
                 "Close the ground floor shade", Locale.ENGLISH, 5, "SII_Office").isEmpty());
+        assertTrue(index.findInLocation(Intent.CLOSE, "ground floor shades", Locale.ENGLISH, "SII_Office").isEmpty());
         assertTrue(index.search(new ParsedUtterance(Intent.CLOSE, 0.9f, "shade", "ground floor", null, false),
                 "Close the shade on the ground floor", Locale.ENGLISH, 5, "SII_Office").isEmpty());
     }
@@ -830,6 +834,89 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         assertEquals(Set.of("SII_Study_Player"),
                 names(index.findInLocation(Intent.PAUSE, null, Locale.ENGLISH, "SII_Study")));
         assertTrue(index.findInLocation(Intent.TURN_ON, "light", Locale.ENGLISH, "SII_Unknown").isEmpty());
+    }
+
+    @Test
+    public void switchesThroughOnOrOffOptions() {
+        GroupItem office = new GroupItem("SII_Office");
+        office.setLabel("Office");
+        office.addTag("Office");
+
+        GroupItem thermostat = new GroupItem("SII_Office_Thermostat");
+        thermostat.setLabel("Office Thermostat");
+        thermostat.addTag("Thermostat");
+        thermostat.addGroupName("SII_Office");
+
+        StringItem mode = new StringItem("SII_Office_Thermostat_Mode");
+        mode.setLabel("Mode");
+        mode.addTag("Control");
+        mode.addGroupName("SII_Office_Thermostat");
+
+        StringItem fanMode = new StringItem("SII_Office_Thermostat_Fan_Mode");
+        fanMode.setLabel("Fan Mode");
+        fanMode.addTag("Control");
+        fanMode.addGroupName("SII_Office_Thermostat");
+
+        NumberItem setpoint = new NumberItem("Number:Temperature", "SII_Office_Thermostat_Setpoint", unitProvider);
+        setpoint.setLabel("Heat Setpoint");
+        setpoint.addTag("Setpoint");
+        setpoint.addTag("Temperature");
+        setpoint.addGroupName("SII_Office_Thermostat");
+
+        GroupItem ledBar = new GroupItem("SII_Office_LedBar");
+        ledBar.setLabel("LED Bar");
+        ledBar.addTag("Lightbulb");
+        ledBar.addGroupName("SII_Office");
+
+        DimmerItem colorTemperature = new DimmerItem("SII_Office_LedBar_ColorTemperature");
+        colorTemperature.setLabel("Color Temperature");
+        colorTemperature.addTag("Point");
+        colorTemperature.addGroupName("SII_Office_LedBar");
+
+        GroupItem speaker = new GroupItem("SII_Office_Speaker");
+        speaker.setLabel("Speaker");
+        speaker.addTag("Speaker");
+        speaker.addGroupName("SII_Office");
+
+        SwitchItem power = new SwitchItem("SII_Office_Speaker_Power");
+        power.setLabel("Power");
+        power.addTag("Switch");
+        power.addGroupName("SII_Office_Speaker");
+
+        StringItem repeat = new StringItem("SII_Office_Speaker_Repeat");
+        repeat.setLabel("Repeat");
+        repeat.addTag("Point");
+        repeat.addGroupName("SII_Office_Speaker");
+
+        registerItems(new TestItemProvider().add(office).add(thermostat).add(mode).add(fanMode).add(setpoint)
+                .add(ledBar).add(colorTemperature).add(speaker).add(power).add(repeat)
+                .withCommandDescription("SII_Office_Thermostat_Mode",
+                        CommandDescriptionBuilder.create().withCommandOption(new CommandOption("off", "Off"))
+                                .withCommandOption(new CommandOption("heat", "Heat")).build())
+                .withCommandDescription("SII_Office_Thermostat_Fan_Mode",
+                        CommandDescriptionBuilder.create().withCommandOption(new CommandOption("auto", "Auto"))
+                                .withCommandOption(new CommandOption("on", "On")).build())
+                .withStateDescription("SII_Office_Speaker_Repeat", StateDescriptionFragmentBuilder.create()
+                        .withOptions(List.of(new StateOption("off", "Off"), new StateOption("all", "All"))).build()));
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_OFF, 0.9f, "thermostat", null, null, false),
+                "Turn the thermostat off", "SII_Office", "SII_Office_Thermostat_Mode");
+        // The mode has no "On" option. The fan mode has no "Off" option. "Thermostat" is not a color temperature.
+        assertTrue(index.search(new ParsedUtterance(Intent.TURN_ON, 0.9f, "thermostat", null, null, false),
+                "Turn the thermostat on", Locale.ENGLISH, 5, "SII_Office").isEmpty());
+        // "Colder" changes the color temperature. It does not name a temperature.
+        assertTopMatch(index, new ParsedUtterance(Intent.DECREASE, 0.9f, "led bar", null, null, false),
+                "Make the LED bar colder", "SII_Office", "SII_Office_LedBar_ColorTemperature");
+        // The speaker has its own power switch. Its repeat mode can still be turned off by name
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_OFF, 0.9f, "speaker", null, null, false),
+                "Turn off the speaker", "SII_Office", "SII_Office_Speaker_Power");
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_OFF, 0.9f, "repeat", null, null, false),
+                "Turn off repeat", "SII_Office", "SII_Office_Speaker_Repeat");
+        assertTopMatch(index, new ParsedUtterance(Intent.TURN_OFF, 0.9f, "speaker repeat", null, null, false),
+                "Turn off the speaker repeat", "SII_Office", "SII_Office_Speaker_Repeat");
     }
 
     private static Set<String> names(List<Item> items) {

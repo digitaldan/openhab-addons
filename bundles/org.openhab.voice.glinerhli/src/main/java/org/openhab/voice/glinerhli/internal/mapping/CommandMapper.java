@@ -125,12 +125,29 @@ public class CommandMapper {
 
     private Command mapOnOff(Item targetItem, Item effectiveItem, OnOffType command, Locale locale)
             throws InterpretationException {
-        if (!targetItem.getAcceptedCommandTypes().contains(OnOffType.class)
-                && !effectiveItem.getAcceptedCommandTypes().contains(OnOffType.class)) {
+        if (targetItem.getAcceptedCommandTypes().contains(OnOffType.class)
+                || effectiveItem.getAcceptedCommandTypes().contains(OnOffType.class)) {
+            return command;
+        }
+        Command optionCommand = matchOnOffOption(targetItem, command, locale);
+        if (optionCommand == null) {
             throw new InterpretationException(i18n.getText(locale, "glinerhli.error.on_off_unsupported",
                     "{0} does not support switching on or off.", displayName(targetItem)));
         }
-        return command;
+        return optionCommand;
+    }
+
+    /**
+     * Returns the item's "On" or "Off" option, e.g. the "Off" mode of a thermostat, or {@code null}.
+     */
+    public static @Nullable Command matchOnOffOption(Item item, OnOffType state, Locale locale) {
+        for (String word : LanguageRegistry.forLocale(locale).onOffWords(state)) {
+            Command command = matchDescriptionOption(word, item, locale);
+            if (command != null) {
+                return command;
+            }
+        }
+        return null;
     }
 
     private Command mapSetValue(@Nullable String rawValue, Item targetItem, Item effectiveItem, String baseType,

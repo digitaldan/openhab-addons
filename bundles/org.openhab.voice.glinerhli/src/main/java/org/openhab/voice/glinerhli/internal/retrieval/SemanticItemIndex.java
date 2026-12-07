@@ -426,13 +426,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
         List<QueryTerm> locationTerms = rawLocation != null ? extractQueryTerms(locale, intent, null, rawLocation, null)
                 : List.of();
+        LanguageSupport language = LanguageRegistry.forLocale(locale);
+        // "Thermostat" is a temperature, not the color temperature of a light
+        boolean temperatureByRelatedWord = queryTerms.stream()
+                .noneMatch(term -> language.namesTemperature(term.token()))
+                && queryTerms.stream().filter(term -> !term.actionWord()).flatMap(term -> term.alternatives().stream())
+                        .flatMap(List::stream).anyMatch(language::namesTemperature);
         String rawValue = parsed.value();
-        boolean isColorValue = rawValue != null && !rawValue.isBlank()
-                && LanguageRegistry.forLocale(locale).parseColor(rawValue) != null;
+        boolean isColorValue = rawValue != null && !rawValue.isBlank() && language.parseColor(rawValue) != null;
         // The value of a relative change is the amount, which must fit the item's unit just as an absolute value
         QuantityType<?> valueQuantity = rawValue != null
                 && (intent == Intent.SET_VALUE || intent == Intent.INCREASE || intent == Intent.DECREASE)
-                        ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
+                        ? CommandMapper.parseQuantity(language.normalizeValue(rawValue))
                         : null;
         String preferredLocation = parsed.isAllScope() ? null : speakerLocation;
         List<QueryTerm> deviceTerms = List.of();
@@ -461,10 +466,13 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                     union(indexed.locationTokens(), indexed.targetTokens())) == 0.0f) {
                 continue;
             }
-            if (!isAccessible(item) || !isIntentCompatible(intent, item) || targetEvidence == 0.0f
+            // Reading the options is slow. Only do it for the items the request names.
+            boolean throughOption = targetEvidence > 0.0f && switchesThroughOption(intent, item, locale);
+            if (!isAccessible(item) || !(isIntentCompatible(intent, item) || throughOption) || targetEvidence == 0.0f
                     || (isColorValue && intent == Intent.SET_VALUE
                             && !CoreItemFactory.COLOR.equals(ItemUtil.getMainItemType(item.getType())))
                     || !isValueUnitCompatible(valueQuantity, item)
+                    || (temperatureByRelatedWord && isColorTemperature(item, language))
                     || (requiredLocation != null && !isBelowGroup(item, requiredLocation, Integer.MAX_VALUE))) {
                 continue;
             }
@@ -503,8 +511,15 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             score += 0.04f * pointPreference;
             candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()), itemTokens,
                     targetEvidence, locationEvidence(queryTerms, indexed.locationTokens()),
-                    coverage(queryTerms, indexed.labelTokens()), fitsSpeakerLocation, pointPreference));
+                    coverage(queryTerms, indexed.labelTokens()), fitsSpeakerLocation, pointPreference, throughOption));
         }
+        // Skip options of equipment that has its own on/off switch, e.g. a speaker's repeat mode. Keep the option if
+        // the request names it.
+        List<Candidate> switches = candidates.stream().filter(candidate -> !candidate.throughOption()).toList();
+        candidates.removeIf(candidate -> candidate.throughOption() && switches.stream()
+                .anyMatch(other -> equipmentOf(other.scored().item()).equals(equipmentOf(candidate.scored().item()))
+                        && other.targetEvidence() >= candidate.targetEvidence()
+                        && other.labelCoverage() >= candidate.labelCoverage()));
 
         candidates.sort(Comparator.comparingDouble((Candidate c) -> c.scored().score()).reversed());
         if (candidates.isEmpty()) {
@@ -568,8 +583,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     /**
      * Returns all items in the location that accept the intent and whose own label or tags name the device. Their
-     * equipment, name and type do not count. Measurements, status and color temperature points are left out. So are
-     * items that voice control may not change.
+     * equipment, name and type do not count. Other device words must name its location. Words of the floor around the
+     * location name other rooms too and do not count. Measurements, status and color
+     * temperature points are left out. So are items that voice control may not change.
      * <p>
      * A relative change or a new value applies to the setpoints among the matches if there are any. Of the points of
      * one
@@ -591,6 +607,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 : List.of();
         boolean temperature = device != null && language.namesTemperature(device);
         boolean relative = intent == Intent.INCREASE || intent == Intent.DECREASE;
+        Set<String> outerLocationTokens = outerLocationTokens(location);
         Map<Item, Float> coverageByItem = new LinkedHashMap<>();
         for (IndexedItem indexed : index.values()) {
             Item item = itemRegistry.get(indexed.itemName());
@@ -600,7 +617,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                     || isColorTemperature(item, language) || (!temperature && isLabeledTemperature(item, language))
                     || (relative && item.getState() instanceof UnDefType)
                     || (intent == Intent.SET_VALUE && !acceptsNumber(item))
-                    || (device != null && targetEvidence(deviceTerms, indexed.namingTokens()) == 0.0f)) {
+                    || (device != null
+                            && (targetEvidence(deviceTerms, indexed.namingTokens()) == 0.0f
+                                    || !unexplainedTerms(deviceTerms,
+                                            union(indexed.namingTokens(),
+                                                    without(indexed.locationTokens(), outerLocationTokens)))
+                                            .isEmpty()))) {
                 continue;
             }
             coverageByItem.put(item, coverage(deviceTerms, indexed.labelTokens()));
@@ -662,9 +684,10 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     /**
      * @param itemTokens target and location tokens of the item
      * @param fitsSpeakerLocation whether the item is in the speaker's location and explains every device word
+     * @param throughOption whether the item is switched on or off through one of its options
      */
     private record Candidate(ScoredItem scored, Set<String> itemTokens, float targetEvidence, float locationEvidence,
-            float labelCoverage, boolean fitsSpeakerLocation, int pointPreference) {
+            float labelCoverage, boolean fitsSpeakerLocation, int pointPreference, boolean throughOption) {
 
         /**
          * Compares the lexical evidence. Ties are broken by the speaker's location, then by the point type.
@@ -907,6 +930,20 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
         StateDescription stateDescription = item.getStateDescription();
         return stateDescription != null && !stateDescription.getOptions().isEmpty();
+    }
+
+    /**
+     * Returns {@code true} if the item does not take ON or OFF but has an "Off" option, e.g. a thermostat. To be
+     * turned on, it needs an "On" option too. A fan mode of "Auto" or "On" is not switched on and off.
+     */
+    private static boolean switchesThroughOption(Intent intent, Item item, Locale locale) {
+        if ((intent != Intent.TURN_ON && intent != Intent.TURN_OFF) || isIntentCompatible(intent, item)) {
+            return false;
+        }
+        Item effective = resolveEffectiveItem(item);
+        return effective != null && !isReadOnlySensor(effective)
+                && CommandMapper.matchOnOffOption(item, OnOffType.OFF, locale) != null
+                && (intent == Intent.TURN_OFF || CommandMapper.matchOnOffOption(item, OnOffType.ON, locale) != null);
     }
 
     private static boolean isReadOnlySensor(Item item) {

@@ -39,6 +39,7 @@ The interpreter finds Items by their labels and their place in the semantic mode
   If two Items match a request equally well, e.g. two lights in the kitchen for "Turn on the kitchen light", the request is not executed.
 - Labels can be in English or in the system language.
   For Items with a fixed set of values, such as the input of a receiver, the option labels of the Item (e.g. "Radio" or "Media Server") can be used in requests.
+  An option labeled "On" or "Off" is also used to switch the Item, e.g. "Turn off the thermostat" selects its "Off" mode.
 
 Items that are hidden from voice control by openHAB's voice permission settings are not used.
 Changes to your Items are picked up automatically; there is no need to restart anything.
@@ -135,6 +136,11 @@ In the room you are in, a few short commands apply to all matching Items of that
 - If no Item in the room matches, the command is declined.
 - Short commands only work as listed and only when the room you are in is known.
   "Light 2 off" is a normal request.
+
+#### Opening and Closing
+
+In the room you are in, "Close the blinds" or "Rollläden runter" closes all matching Items of that room that can be opened and closed, e.g. rollershutters.
+If none match, e.g. "Close the garage door" from the kitchen, the request is handled as usual.
 
 ## Combining Interpreters
 
