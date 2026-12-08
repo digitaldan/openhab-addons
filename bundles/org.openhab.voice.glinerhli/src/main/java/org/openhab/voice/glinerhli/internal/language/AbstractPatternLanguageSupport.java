@@ -119,6 +119,13 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
         return Set.of();
     }
 
+    /**
+     * Optional lowercase location phrases that mean the room the speaker is in, e.g. "this room".
+     */
+    protected Set<String> speakerRoomPhrases() {
+        return Set.of();
+    }
+
     @Override
     public boolean isAllQuantifier(@Nullable String quantifier) {
         return quantifier != null && allScopeKeywords.matcher(quantifier.trim()).find();
@@ -144,6 +151,19 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
     @Override
     public boolean isQueryStopWord(String word) {
         return queryStopWords().contains(word);
+    }
+
+    @Override
+    public boolean namesSpeakerRoom(String location, String utterance) {
+        String slot = location.trim().toLowerCase(locale).replaceAll("\\s+", " ");
+        String text = utterance.trim().toLowerCase(locale).replaceAll("\\s+", " ");
+        return !slot.isEmpty() && speakerRoomPhrases().stream()
+                .anyMatch(phrase -> containsWords(phrase, slot) && containsWords(text, phrase));
+    }
+
+    private static boolean containsWords(String text, String words) {
+        return Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(words) + "(?![\\p{L}\\p{N}])").matcher(text)
+                .find();
     }
 
     @Override

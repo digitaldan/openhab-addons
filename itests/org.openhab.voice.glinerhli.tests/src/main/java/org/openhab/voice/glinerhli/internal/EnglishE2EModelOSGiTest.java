@@ -188,7 +188,9 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 commandIn("gLivingRoom", "Open the shutter", "LivingRoom_Shutter", UpDownType.UP), //
                 commandIn("gLivingRoom", "Turn on the AC", "LivingRoom_HVAC_AC", OnOffType.ON), //
                 commandIn("gLivingRoom", "Pause the music", "LivingRoom_Receiver_Playback", PlayPauseType.PAUSE), //
-                commandIn("gLivingRoom", "Next song", "LivingRoom_Receiver_Playback", NextPreviousType.NEXT));
+                commandIn("gLivingRoom", "Next song", "LivingRoom_Receiver_Playback", NextPreviousType.NEXT), //
+                commandIn("gLivingRoom", "Make it brighter", "LivingRoom_CeilingLight", IncreaseDecreaseType.INCREASE), //
+                commandIn("gOffice", "Turn off the heating in this room", "Office_HVAC_Heating", OnOffType.OFF));
     }
 
     @Override
@@ -398,12 +400,13 @@ public class EnglishE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("Turn on"), //
                 reject("Open"), //
                 reject("Set it to 50%"), //
-                reject("Make it brighter"), //
+                rejectWithoutLocation("Make it brighter"), //
                 reject("Volume up"), //
                 rejectWithoutLocation("Next song"), //
                 // Ambiguous targets
                 reject("Turn on the light in the office"), //
                 rejectWithoutLocation("Turn off the heating"), //
+                rejectWithoutLocation("Turn off the heating in this room"), //
                 reject("Turn on the light in the kitchen"), //
                 reject("Turn on the light in Oliver's room"), //
                 rejectWithoutLocation("Open the shutter"), //

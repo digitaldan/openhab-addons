@@ -83,20 +83,18 @@ To lock or unlock doors, use another interpreter or a rule: words such as "lock"
 
 ### Location-Aware Requests
 
-If a request comes from a voice dialog that knows its location, e.g. a dialog registered with a location Item, a request will take into account the location (room) you are in.
+A voice dialog can be registered with a location Item.
+Requests from such a dialog use the room you are in.
 For example, "Turn off the heating" turns off the heating in that room.
 "What is the temperature?" answers with the temperature of that room.
 
-- A room you specify takes precedence over the room you are in.
-- If there is not a matching Item in the current room, the request is matched against all Items.
-- Requests for "all" Items, such as "Turn off all lights", still apply to the whole home unless you name a room.
-- If several Items in the room you are in match equally well, the request is considered ambiguous and is declined.
-
-To try it using the openHAB console, pass the location Group Item with --location:
-
-```shell
-openhab> openhab:voice interpret --location gKitchen What is the temperature?
-```
+- A room you name takes precedence over the room you are in.
+  If the name fits several rooms, the one you are in is used.
+  For example, "the office" picks the front office when you are in it.
+- "This room" and "here" mean the room you are in.
+- If nothing in the room you are in matches the device you name, all Items are searched.
+- "Turn off all lights" applies to the whole home unless you name a room or say "here".
+- If several Items in the room match equally well, the request is declined.
 
 ## Combining Interpreters
 

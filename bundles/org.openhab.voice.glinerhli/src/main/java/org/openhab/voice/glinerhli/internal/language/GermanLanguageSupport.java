@@ -214,7 +214,10 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
             "ist", "sind", "war", "gibt", "haben", "hat", "wir", "uns", "unser", "unsere", "läuft", "laeuft", "gerade",
             "aktuell", "jetzt", "heute", "noch", "mal", "denn", "eigentlich", "hoch", "viel", "sag", "zeig", "ob",
             "offen", "geschlossen", "schalte", "dimme", "stell", "alle", "in", "es", "ich", "mir", "mich", "von",
-            "bitte");
+            "bitte", "hier", "dieser", "diese", "dieses", "diesem", "diesen");
+
+    private static final Set<String> SPEAKER_ROOM_PHRASES = Set.of("hier", "hier drin", "hier drinnen", "dieser raum",
+            "diesem raum", "in diesem raum", "dieses zimmer", "diesem zimmer", "in diesem zimmer");
 
     @Override
     protected Map<String, Set<String>> semanticTokenSynonyms() {
@@ -229,5 +232,10 @@ public final class GermanLanguageSupport extends AbstractPatternLanguageSupport 
     @Override
     protected Set<String> queryStopWords() {
         return STOP_WORDS;
+    }
+
+    @Override
+    protected Set<String> speakerRoomPhrases() {
+        return SPEAKER_ROOM_PHRASES;
     }
 }

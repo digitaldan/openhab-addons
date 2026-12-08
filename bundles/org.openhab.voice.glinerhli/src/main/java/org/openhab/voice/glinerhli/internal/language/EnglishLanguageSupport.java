@@ -39,7 +39,10 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
             "what", "which", "who", "when", "where", "how", "much", "many", "high", "level", "value", "there", "here",
             "this", "that", "these", "those", "turn", "switch", "set", "dim", "stop", "toggle", "all", "every", "both",
             "state", "status", "playing", "current", "currently", "right", "now", "still", "today", "it", "its", "my",
-            "our", "me", "you", "your", "please", "tell", "show", "give", "get");
+            "our", "me", "you", "your", "please", "tell", "show", "give", "get", "make");
+
+    private static final Set<String> SPEAKER_ROOM_PHRASES = Set.of("here", "in here", "right here", "this room",
+            "in this room");
 
     private static final Map<String, HSBType> COLORS = Map.ofEntries( //
             Map.entry("red", HSBType.RED), //
@@ -149,5 +152,10 @@ public final class EnglishLanguageSupport extends AbstractPatternLanguageSupport
     @Override
     protected Set<String> queryStopWords() {
         return STOP_WORDS;
+    }
+
+    @Override
+    protected Set<String> speakerRoomPhrases() {
+        return SPEAKER_ROOM_PHRASES;
     }
 }

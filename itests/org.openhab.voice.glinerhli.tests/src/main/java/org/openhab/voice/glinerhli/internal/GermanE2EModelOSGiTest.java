@@ -184,7 +184,8 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 commandIn("gLivingRoom", "Schalte die Klimaanlage ein", "LivingRoom_HVAC_AC", OnOffType.ON), //
                 commandIn("gLivingRoom", "Pausiere die Musik", "LivingRoom_Receiver_Playback", PlayPauseType.PAUSE), //
                 commandIn("gLivingRoom", "Nächster Titel", "LivingRoom_Receiver_Playback", NextPreviousType.NEXT), //
-                commandIn("gLivingRoom", "Mach es heller", "LivingRoom_CeilingLight", IncreaseDecreaseType.INCREASE));
+                commandIn("gLivingRoom", "Mach es heller", "LivingRoom_CeilingLight", IncreaseDecreaseType.INCREASE), //
+                commandIn("gOffice", "Schalte die Heizung hier aus", "Office_HVAC_Heating", OnOffType.OFF));
     }
 
     @Override
@@ -379,6 +380,7 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("Mach das Licht im Büro an"), //
                 reject("Schalte die Heizung im Flur aus"), //
                 rejectWithoutLocation("Schalte die Heizung aus"), //
+                rejectWithoutLocation("Schalte die Heizung hier aus"), //
                 reject("Mach das Licht im Kinderzimmer an"), //
                 rejectWithoutLocation("Öffne den Rollladen"), //
                 rejectWithoutLocation("Schalte die Klimaanlage ein"), //

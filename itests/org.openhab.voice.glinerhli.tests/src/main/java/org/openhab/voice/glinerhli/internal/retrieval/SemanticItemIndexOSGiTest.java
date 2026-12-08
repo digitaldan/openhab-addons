@@ -39,6 +39,7 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.types.CommandDescriptionBuilder;
 import org.openhab.core.types.CommandOption;
@@ -382,22 +383,22 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         backOffice.setLabel("Back Office");
         backOffice.addTag("Office");
 
-        SwitchItem frontLight = new SwitchItem("SII_FrontOffice_Light");
+        SwitchItem frontLight = new SwitchItem("SII_Light_A");
         frontLight.setLabel("Ceiling Light");
         frontLight.addTag("Light");
         frontLight.addGroupName("SII_FrontOffice");
 
-        SwitchItem backLight = new SwitchItem("SII_BackOffice_Light");
+        SwitchItem backLight = new SwitchItem("SII_Light_B");
         backLight.setLabel("Ceiling Light");
         backLight.addTag("Light");
         backLight.addGroupName("SII_BackOffice");
 
-        SwitchItem leftReadingLight = new SwitchItem("SII_BackOffice_Reading_Left");
+        SwitchItem leftReadingLight = new SwitchItem("SII_Reading_Light_Left");
         leftReadingLight.setLabel("Left Reading Light");
         leftReadingLight.addTag("Light");
         leftReadingLight.addGroupName("SII_BackOffice");
 
-        SwitchItem rightReadingLight = new SwitchItem("SII_BackOffice_Reading_Right");
+        SwitchItem rightReadingLight = new SwitchItem("SII_Reading_Light_Right");
         rightReadingLight.setLabel("Right Reading Light");
         rightReadingLight.addTag("Light");
         rightReadingLight.addGroupName("SII_BackOffice");
@@ -425,7 +426,7 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         poolTemperature.addTag("Measurement");
         poolTemperature.addTag("Temperature");
 
-        NumberItem officeTemperature = new NumberItem("Number:Temperature", "SII_BackOffice_Temperature", unitProvider);
+        NumberItem officeTemperature = new NumberItem("Number:Temperature", "SII_Current_Temperature", unitProvider);
         officeTemperature.setLabel("Current Temperature");
         officeTemperature.addTag("Measurement");
         officeTemperature.addTag("Temperature");
@@ -441,22 +442,22 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         ParsedUtterance ceilingLight = new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", null, null, false);
         String utterance = "Turn on the ceiling light";
         assertTrue(index.search(ceilingLight, utterance, Locale.ENGLISH, 5, null).isEmpty());
-        assertTopMatch(index, ceilingLight, utterance, "SII_BackOffice", "SII_BackOffice_Light");
+        assertTopMatch(index, ceilingLight, utterance, "SII_BackOffice", "SII_Light_B");
         assertTrue(index.search(ceilingLight, utterance, Locale.ENGLISH, 5, "SII_Unknown").isEmpty());
 
         // A spoken location naming both offices is decided by the speaker's location
         assertTopMatch(index, new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", "office", null, false),
-                "Turn on the ceiling light in the office", "SII_FrontOffice", "SII_FrontOffice_Light");
+                "Turn on the ceiling light in the office", "SII_FrontOffice", "SII_Light_A");
         // A spoken location naming one office wins over the speaker's location
         assertTopMatch(index, new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", "front office", null, false),
-                "Turn on the ceiling light in the front office", "SII_BackOffice", "SII_FrontOffice_Light");
+                "Turn on the ceiling light in the front office", "SII_BackOffice", "SII_Light_A");
         // An item in the speaker's location wins over one elsewhere that covers more of its label
         ParsedUtterance temperature = new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperature", null, null, false);
-        assertTopMatch(index, temperature, "What is the temperature?", "SII_BackOffice", "SII_BackOffice_Temperature");
+        assertTopMatch(index, temperature, "What is the temperature?", "SII_BackOffice", "SII_Current_Temperature");
         assertTopMatch(index, temperature, "What is the temperature?", "SII_FrontOffice", "SII_Outdoor_Temperature");
         // Without a device slot, the words of the value do not need to be explained
         assertTopMatch(index, new ParsedUtterance(Intent.SET_VALUE, 0.9f, null, null, "21 degrees", false),
-                "Set the temperature to 21 degrees", "SII_BackOffice", "SII_BackOffice_Temperature");
+                "Set the temperature to 21 degrees", "SII_BackOffice", "SII_Current_Temperature");
         // The device slot misses "porch". The only light in the front office does not explain it.
         assertTopMatch(index, new ParsedUtterance(Intent.TURN_ON, 0.9f, "light", null, null, false),
                 "Turn on the porch light", "SII_FrontOffice", "SII_Porch_Light");
@@ -477,8 +478,96 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
         List<String> allLights = index.search(new ParsedUtterance(Intent.TURN_OFF, 0.9f, "lights", null, null, true),
                 "Turn off all lights", Locale.ENGLISH, 5, "SII_BackOffice").stream()
                 .map(match -> match.item().getName()).toList();
-        assertTrue(allLights.containsAll(List.of("SII_FrontOffice_Light", "SII_BackOffice_Light", "SII_Porch_Light")),
+        assertTrue(allLights.containsAll(List.of("SII_Light_A", "SII_Light_B", "SII_Porch_Light")),
                 allLights.toString());
+
+        // "This room" and "here" mean the speaker's location. Stage 1 may leave "this" out of the location.
+        ParsedUtterance ceilingLightHere = new ParsedUtterance(Intent.TURN_ON, 0.9f, "ceiling light", "room", null,
+                false);
+        assertTopMatch(index, ceilingLightHere, "Turn on the ceiling light in this room", "SII_FrontOffice",
+                "SII_Light_A");
+        assertTopMatch(index, new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperature", "this room", null, false),
+                "What is the temperature in this room?", "SII_BackOffice", "SII_Current_Temperature");
+        // Like other requests, it falls back to the whole home
+        ParsedUtterance poolTemperatureHere = new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "pool temperature", "here",
+                null, false);
+        assertTopMatch(index, poolTemperatureHere, "What is the pool temperature here?", "SII_BackOffice",
+                "SII_Pool_Temperature");
+        assertTopMatch(index, poolTemperatureHere, "What is the pool temperature here?", "SII_Pool_Temperature");
+        // "All" requests are limited to the speaker's location
+        ParsedUtterance allLightsHere = new ParsedUtterance(Intent.TURN_OFF, 0.9f, "lights", "here", null, true);
+        List<String> lightsHere = index
+                .search(allLightsHere, "Turn off all lights here", Locale.ENGLISH, 5, "SII_BackOffice").stream()
+                .map(match -> match.item().getName()).toList();
+        assertTrue(lightsHere.contains("SII_Light_B"), lightsHere.toString());
+        assertFalse(lightsHere.contains("SII_Light_A") || lightsHere.contains("SII_Porch_Light"),
+                lightsHere.toString());
+        assertTrue(index.search(allLightsHere, "Turn off all lights here", Locale.ENGLISH, 5, null).isEmpty());
+    }
+
+    @Test
+    public void leavesOutFloorWordsOfTheSpeakerLocation() {
+        registerItems(createGroundFloorShades());
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        assertTopMatch(index, new ParsedUtterance(Intent.CLOSE, 0.9f, "shade", null, null, false), "Close the shade",
+                "SII_Office", "SII_Shade_A");
+        // The ground floor has more shades than the one in the office
+        assertTrue(index.search(new ParsedUtterance(Intent.CLOSE, 0.9f, "ground floor shade", null, null, false),
+                "Close the ground floor shade", Locale.ENGLISH, 5, "SII_Office").isEmpty());
+        assertTrue(index.search(new ParsedUtterance(Intent.CLOSE, 0.9f, "shade", "ground floor", null, false),
+                "Close the shade on the ground floor", Locale.ENGLISH, 5, "SII_Office").isEmpty());
+    }
+
+    @Test
+    public void findsItemsDeepBelowTheSpeakerLocation() {
+        // The shade is in the blinds of a kitchen window, four groups below the floor
+        GroupItem window = new GroupItem("SII_Window");
+        window.addTag("Window");
+        window.addGroupName("SII_Kitchen");
+        GroupItem blinds = new GroupItem("SII_Blinds");
+        blinds.addTag("Blinds");
+        blinds.addGroupName("SII_Window");
+        RollershutterItem deepShade = new RollershutterItem("SII_Shade_C");
+        deepShade.setLabel("Roller Shade");
+        deepShade.addGroupName("SII_Blinds");
+        RollershutterItem otherShade = new RollershutterItem("SII_Shade_D");
+        otherShade.setLabel("Roller Shade");
+        registerItems(createGroundFloorShades().add(window).add(blinds).add(deepShade).add(otherShade));
+        SemanticItemIndex index = new SemanticItemIndex(itemRegistry, semanticTagRegistry, permissionResolver,
+                uniformEmbedder(), null, () -> Locale.ENGLISH);
+        index.rebuildIndex();
+
+        assertTopMatch(index, new ParsedUtterance(Intent.CLOSE, 0.9f, "roller shade", null, null, false),
+                "Close the roller shade", "SII_Ground_Floor", "SII_Shade_C");
+    }
+
+    private TestItemProvider createGroundFloorShades() {
+        GroupItem groundFloor = new GroupItem("SII_Ground_Floor");
+        groundFloor.setLabel("Ground Floor");
+        groundFloor.addTag("GroundFloor");
+
+        GroupItem office = new GroupItem("SII_Office");
+        office.setLabel("Office");
+        office.addTag("Office");
+        office.addGroupName("SII_Ground_Floor");
+
+        GroupItem kitchen = new GroupItem("SII_Kitchen");
+        kitchen.setLabel("Kitchen");
+        kitchen.addTag("Kitchen");
+        kitchen.addGroupName("SII_Ground_Floor");
+
+        RollershutterItem officeShade = new RollershutterItem("SII_Shade_A");
+        officeShade.setLabel("Shade");
+        officeShade.addGroupName("SII_Office");
+
+        RollershutterItem kitchenShade = new RollershutterItem("SII_Shade_B");
+        kitchenShade.setLabel("Shade");
+        kitchenShade.addGroupName("SII_Kitchen");
+
+        return new TestItemProvider().add(groundFloor).add(office).add(kitchen).add(officeShade).add(kitchenShade);
     }
 
     @Test
