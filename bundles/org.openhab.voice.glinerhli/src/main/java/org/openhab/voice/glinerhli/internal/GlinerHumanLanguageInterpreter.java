@@ -46,9 +46,11 @@ import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.semantics.SemanticTagRegistry;
+import org.openhab.core.semantics.SemanticsService;
 import org.openhab.core.types.Command;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
@@ -113,6 +115,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
     private final ItemRegistry itemRegistry;
     private final EventPublisher eventPublisher;
     private final SemanticTagRegistry semanticTagRegistry;
+    private final MetadataRegistry metadataRegistry;
+    private final SemanticsService semanticsService;
     private final ItemPermissionResolver itemPermissionResolver;
     private final LocaleProvider localeProvider;
     private final TimeZoneProvider timeZoneProvider;
@@ -139,6 +143,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
     @Activate
     public GlinerHumanLanguageInterpreter(@Reference ItemRegistry itemRegistry,
             @Reference EventPublisher eventPublisher, @Reference SemanticTagRegistry semanticTagRegistry,
+            @Reference MetadataRegistry metadataRegistry, @Reference SemanticsService semanticsService,
             @Reference ItemPermissionResolver itemPermissionResolver, @Reference LocaleProvider localeProvider,
             @Reference TimeZoneProvider timeZoneProvider, @Reference TranslationProvider translationProvider,
             @Reference HttpClientFactory httpClientFactory, BundleContext bundleContext,
@@ -146,6 +151,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         this.itemRegistry = itemRegistry;
         this.eventPublisher = eventPublisher;
         this.semanticTagRegistry = semanticTagRegistry;
+        this.metadataRegistry = metadataRegistry;
+        this.semanticsService = semanticsService;
         this.itemPermissionResolver = itemPermissionResolver;
         this.localeProvider = localeProvider;
         this.timeZoneProvider = timeZoneProvider;
@@ -166,12 +173,15 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
      * interpreter transitions immediately to {@code READY}; otherwise it stays in {@code INITIALIZING}.
      */
     GlinerHumanLanguageInterpreter(ItemRegistry itemRegistry, EventPublisher eventPublisher,
-            SemanticTagRegistry semanticTagRegistry, ItemPermissionResolver itemPermissionResolver,
+            SemanticTagRegistry semanticTagRegistry, MetadataRegistry metadataRegistry,
+            SemanticsService semanticsService, ItemPermissionResolver itemPermissionResolver,
             LocaleProvider localeProvider, TimeZoneProvider timeZoneProvider, I18nSupport i18n,
             GlinerHliConfiguration config, @Nullable IntentExtractor intentExtractor, @Nullable TextEmbedder embedder) {
         this.itemRegistry = itemRegistry;
         this.eventPublisher = eventPublisher;
         this.semanticTagRegistry = semanticTagRegistry;
+        this.metadataRegistry = metadataRegistry;
+        this.semanticsService = semanticsService;
         this.itemPermissionResolver = itemPermissionResolver;
         this.localeProvider = localeProvider;
         this.timeZoneProvider = timeZoneProvider;
@@ -182,8 +192,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         this.config = config;
 
         if (intentExtractor != null && embedder != null) {
-            SemanticItemIndex itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry,
-                    itemPermissionResolver, embedder, null, localeProvider);
+            SemanticItemIndex itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry, metadataRegistry,
+                    semanticsService, itemPermissionResolver, embedder, null, localeProvider);
             itemIndex.activate();
             this.activeEngines = new EngineBundle(intentExtractor, embedder, itemIndex);
             this.lifecycleState = LifecycleState.READY;
@@ -572,8 +582,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
                 return;
             }
 
-            itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry, itemPermissionResolver, embedder,
-                    indexExecutor, localeProvider);
+            itemIndex = new SemanticItemIndex(itemRegistry, semanticTagRegistry, metadataRegistry, semanticsService,
+                    itemPermissionResolver, embedder, indexExecutor, localeProvider);
             itemIndex.activate();
 
             EngineBundle bundle = new EngineBundle(intentExtractor, embedder, itemIndex);

@@ -13,6 +13,7 @@
 package org.openhab.voice.glinerhli.internal.retrieval;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -29,17 +30,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Stream;
 
 import javax.measure.Unit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.ItemRegistryChangeListener;
 import org.openhab.core.items.ItemUtil;
+import org.openhab.core.items.Metadata;
+import org.openhab.core.items.MetadataKey;
+import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DecimalType;
@@ -55,7 +61,9 @@ import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.library.unit.Units;
 import org.openhab.core.semantics.Equipment;
 import org.openhab.core.semantics.Location;
+import org.openhab.core.semantics.SemanticTag;
 import org.openhab.core.semantics.SemanticTagRegistry;
+import org.openhab.core.semantics.SemanticsService;
 import org.openhab.core.semantics.Tag;
 import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
@@ -78,18 +86,26 @@ import org.slf4j.LoggerFactory;
  * indexes localized {@link StateDescription} and {@link CommandDescription} option labels alongside
  * Location/Equipment group hierarchy, and performs cosine-similarity search with intent type filtering
  * and quantifier ("all") scope expansion.
+ * <p>
+ * Items are also found by their synonyms metadata, the same one openHAB's standard interpreter uses. The label and
+ * synonyms of each semantic tag work too, e.g. "AC" for an air conditioner.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Synonyms support
  */
 @NonNullByDefault
 public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     private static final int MAX_GROUP_DEPTH = 3;
     private static final float ALL_SCOPE_SIMILARITY_MARGIN = 0.05f;
+    private static final String SYNONYMS_NAMESPACE = "synonyms";
+    private static final float TAG_WEIGHT = 0.25f;
 
     private final Logger logger = LoggerFactory.getLogger(SemanticItemIndex.class);
     private final ItemRegistry itemRegistry;
     private final SemanticTagRegistry semanticTagRegistry;
+    private final MetadataRegistry metadataRegistry;
+    private final SemanticsService semanticsService;
     private final ItemPermissionResolver itemPermissionResolver;
     private final TextEmbedder embedder;
     /**
@@ -110,27 +126,113 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     private final Runnable accessChangeListener = this::onItemAccessChanged;
     private final AtomicBoolean accessReconciliationPending = new AtomicBoolean();
     private final AtomicBoolean localeRebuildPending = new AtomicBoolean();
+    private final AtomicBoolean tagRebuildPending = new AtomicBoolean();
+    private final RegistryChangeListener<Metadata> synonymsChangeListener = new RegistryChangeListener<>() {
+        @Override
+        public void added(Metadata element) {
+            onMetadataChanged(element);
+        }
+
+        @Override
+        public void removed(Metadata element) {
+            onMetadataChanged(element);
+        }
+
+        @Override
+        public void updated(Metadata oldElement, Metadata element) {
+            if (!oldElement.getValue().equals(element.getValue())) {
+                onMetadataChanged(element);
+            }
+        }
+    };
+    private final Set<String> pendingSynonymChanges = ConcurrentHashMap.newKeySet();
+    private final RegistryChangeListener<SemanticTag> tagChangeListener = new RegistryChangeListener<>() {
+        @Override
+        public void added(SemanticTag element) {
+            onTagsChanged();
+        }
+
+        @Override
+        public void removed(SemanticTag element) {
+            onTagsChanged();
+        }
+
+        @Override
+        public void updated(SemanticTag oldElement, SemanticTag element) {
+            onTagsChanged();
+        }
+    };
 
     /**
      * Holds the item name rather than the item, as the registry replaces the item instance on updates and the old
      * instance no longer receives state updates.
      *
-     * @param groundingTokens target tokens excluding location tokens, i.e. the words that name what the item is
-     * @param namingTokens label and tag tokens excluding location tokens
-     * @param labelTokens label tokens excluding location tokens
+     * @param groundingTokens the words that say what the item is, without the names of its location
+     * @param namingTokens the words of the item's label, synonyms and tags, without the names of its location
+     * @param nameTokens the words of the label and of each synonym, one set per name, without the names of its location
      */
-    private record IndexedItem(String itemName, String documentText, float[] embedding, Set<String> locationTokens,
-            Set<String> targetTokens, Set<String> groundingTokens, Set<String> namingTokens, Set<String> labelTokens) {
+    private record IndexedItem(String itemName, String documentText, float[] embedding, ItemWords locationTokens,
+            ItemWords targetTokens, ItemWords groundingTokens, ItemWords namingTokens, List<Set<String>> nameTokens) {
+    }
+
+    /**
+     * Words that name an item. The names of its semantic tags are kept separate. A tag name only matches if the request
+     * has all of its words, e.g. "living room" but not just "room".
+     *
+     * @param tagNames the words of each label and synonym of the semantic tags
+     */
+    private record ItemWords(Set<String> own, List<Set<String>> tagNames) {
+
+        ItemWords plus(ItemWords other) {
+            return new ItemWords(Set.copyOf(union(own, other.own)),
+                    Stream.concat(tagNames.stream(), other.tagNames.stream()).toList());
+        }
+
+        /**
+         * Removes these words, e.g. the name of the item's location. A tag name then matches even if the request does
+         * not have them.
+         */
+        ItemWords minus(Set<String> words) {
+            return new ItemWords(Set.copyOf(difference(own, words)), tagNames.stream()
+                    .map(name -> Set.copyOf(difference(name, words))).filter(name -> !name.isEmpty()).toList());
+        }
+
+        Tokens heardIn(Set<String> requestWords) {
+            Set<String> fromTags = new HashSet<>();
+            for (Set<String> name : tagNames) {
+                if (name.stream()
+                        .allMatch(word -> requestWords.contains(word) || requestWords.contains(singular(word)))) {
+                    fromTags.addAll(name);
+                }
+            }
+            return new Tokens(own, fromTags);
+        }
+    }
+
+    /**
+     * The words of an item that a request can match. A match on a tag name scores lower than a match on the item's
+     * own words. Many items share a tag, e.g. two rooms both tagged "Bathroom".
+     *
+     * @param fromTags the words of the tag names that match the request
+     */
+    private record Tokens(Set<String> own, Set<String> fromTags) {
+
+        Tokens plus(Tokens other) {
+            return new Tokens(union(own, other.own), union(fromTags, other.fromTags));
+        }
     }
 
     public record ScoredItem(Item item, float score, String documentText) {
     }
 
     public SemanticItemIndex(ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
+            MetadataRegistry metadataRegistry, SemanticsService semanticsService,
             ItemPermissionResolver itemPermissionResolver, TextEmbedder embedder,
             @Nullable ExecutorService indexExecutor, LocaleProvider localeProvider) {
         this.itemRegistry = itemRegistry;
         this.semanticTagRegistry = semanticTagRegistry;
+        this.metadataRegistry = metadataRegistry;
+        this.semanticsService = semanticsService;
         this.itemPermissionResolver = itemPermissionResolver;
         this.embedder = embedder;
         this.indexExecutor = indexExecutor;
@@ -139,7 +241,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
-     * Starts tracking item registry and item access changes and builds the index, waiting until it is built.
+     * Follows changes to items, item access, synonyms and semantic tags. Builds the index and returns when it is done.
      * <p>
      * The listeners are registered first and the build is queued behind the changes they notify, so that no change
      * between reading the registry and registering the listeners gets lost.
@@ -147,6 +249,8 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     public void activate() {
         itemRegistry.addRegistryChangeListener(this);
         itemPermissionResolver.addItemAccessChangeListener(accessChangeListener);
+        metadataRegistry.addRegistryChangeListener(synonymsChangeListener);
+        semanticTagRegistry.addRegistryChangeListener(tagChangeListener);
         ExecutorService executor = this.indexExecutor;
         if (executor == null) {
             rebuildIndex();
@@ -190,6 +294,8 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         active = false;
         itemRegistry.removeRegistryChangeListener(this);
         itemPermissionResolver.removeItemAccessChangeListener(accessChangeListener);
+        metadataRegistry.removeRegistryChangeListener(synonymsChangeListener);
+        semanticTagRegistry.removeRegistryChangeListener(tagChangeListener);
         embedderLock.writeLock().lock();
         embedderLock.writeLock().unlock();
         index.clear();
@@ -213,85 +319,111 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * @param item item to serialize
      * @param itemRegistry registry for resolving parent groups
      * @param semanticTagRegistry semantic tag registry for resolving custom/default semantic tags
-     * @param locale locale used when reading {@link StateDescription} and {@link CommandDescription}
+     * @param metadataRegistry registry for reading synonyms
+     * @param semanticsService service for reading the labels and synonyms of semantic tags
+     * @param locale locale used when reading {@link StateDescription}, {@link CommandDescription} and semantic tags
      * @return serialized semantic description
      */
     public static String serializeItem(Item item, ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
-            @Nullable Locale locale) {
-        return describeItem(item, itemRegistry, semanticTagRegistry, locale).text();
+            MetadataRegistry metadataRegistry, SemanticsService semanticsService, Locale locale) {
+        return describeItem(item, itemRegistry, semanticTagRegistry, metadataRegistry, semanticsService, locale).text();
     }
 
     private static ItemDocument describeItem(Item item, ItemRegistry itemRegistry,
-            SemanticTagRegistry semanticTagRegistry, @Nullable Locale locale) {
-        LinkedHashSet<String> locations = new LinkedHashSet<>();
-        LinkedHashSet<String> equipment = new LinkedHashSet<>();
+            SemanticTagRegistry semanticTagRegistry, MetadataRegistry metadataRegistry,
+            SemanticsService semanticsService, Locale locale) {
+        List<Item> locationGroups = new ArrayList<>();
+        List<Item> equipmentGroups = new ArrayList<>();
         Set<String> visited = new HashSet<>();
         visited.add(item.getName());
 
-        traverseParentGroups(itemRegistry, semanticTagRegistry, item.getGroupNames(), 1, locations, equipment, visited);
+        traverseParentGroups(itemRegistry, semanticTagRegistry, item.getGroupNames(), 1, locationGroups,
+                equipmentGroups, visited);
 
         String label = item.getLabel();
         String point = (label != null && !label.isBlank()) ? label.trim() : item.getName();
         List<String> tags = item.getTags().stream().sorted().toList();
-        return new ItemDocument(item.getName(), List.copyOf(locations), List.copyOf(equipment), point, item.getType(),
-                tags, List.copyOf(collectDescriptionOptions(item, locale)));
+        return new ItemDocument(item.getName(), displayNames(locationGroups),
+                synonymsOf(locationGroups, metadataRegistry),
+                tagLabelsAndSynonyms(locationGroups, semanticTagRegistry, semanticsService, locale),
+                displayNames(equipmentGroups), synonymsOf(equipmentGroups, metadataRegistry),
+                tagLabelsAndSynonyms(equipmentGroups, semanticTagRegistry, semanticsService, locale), point,
+                synonymsOf(List.of(item), metadataRegistry), item.getType(), tags,
+                tagLabelsAndSynonyms(List.of(item), semanticTagRegistry, semanticsService, locale),
+                List.copyOf(collectDescriptionOptions(item, locale)));
     }
 
     /**
-     * The semantic description of an item, from which both the embedded document text and the tokens for lexical
-     * matching are derived.
+     * What is known about an item. It gives the text for the embedding model and the words for word matching. Only the
+     * item's own synonyms are in the text. The synonyms of its location and equipment are only matched as words.
      *
      * @param locations labels of the parent Location groups, nearest first
+     * @param locationSynonyms synonyms of the parent Location groups
+     * @param locationTagNames labels and synonyms of the semantic tags of the parent Location groups
      * @param equipment labels of the parent Equipment groups, nearest first
+     * @param equipmentSynonyms synonyms of the parent Equipment groups
+     * @param equipmentTagNames labels and synonyms of the semantic tags of the parent Equipment groups
      * @param point the item label, or the item name if it has no label
+     * @param synonyms the synonyms of the item
+     * @param tagNames the labels and synonyms of the item's semantic tags
      * @param options state and command option labels
      */
-    private record ItemDocument(String itemName, List<String> locations, List<String> equipment, String point,
-            String type, List<String> tags, List<String> options) {
+    private record ItemDocument(String itemName, List<String> locations, List<String> locationSynonyms,
+            List<String> locationTagNames, List<String> equipment, List<String> equipmentSynonyms,
+            List<String> equipmentTagNames, String point, List<String> synonyms, String type, List<String> tags,
+            List<String> tagNames, List<String> options) {
 
         String text() {
             StringBuilder sb = new StringBuilder();
             sb.append("Location: ").append(locations.isEmpty() ? "General" : String.join(", ", locations))
                     .append(" | Equipment: ").append(equipment.isEmpty() ? "Standalone" : String.join(", ", equipment))
-                    .append(" | Point: ").append(point).append(" | Type: ").append(type).append(" | Semantic Tags: ")
-                    .append(String.join(", ", tags));
+                    .append(" | Point: ").append(point);
+            if (!synonyms.isEmpty()) {
+                sb.append(" | Synonyms: ").append(String.join(", ", synonyms));
+            }
+            sb.append(" | Type: ").append(type).append(" | Semantic Tags: ").append(String.join(", ", tags));
             if (!options.isEmpty()) {
                 sb.append(" | Options: ").append(String.join(", ", options));
             }
             return sb.toString();
         }
 
-        Set<String> locationTokens() {
-            Set<String> tokens = new HashSet<>();
-            locations.forEach(location -> tokenizeInto(null, location, tokens));
-            return Set.copyOf(tokens);
+        ItemWords locationTokens() {
+            return new ItemWords(tokenize(locations, locationSynonyms), tokenizeEach(locationTagNames));
         }
 
         /**
-         * Collects the words naming what the item is: its name, equipment, point label, type, and semantic tags.
-         * Option labels are values, not names, and are left out.
+         * Collects the words naming what the item is: its name, equipment, point label, synonyms, type, and semantic
+         * tags. Option labels are values, not names, and are left out.
          */
-        Set<String> targetTokens() {
-            Set<String> tokens = new HashSet<>(namingTokens());
-            tokenizeInto(null, itemName, tokens);
-            equipment.forEach(name -> tokenizeInto(null, name, tokens));
-            tokenizeInto(null, type, tokens);
-            return Set.copyOf(tokens);
+        ItemWords targetTokens() {
+            return namingTokens().plus(new ItemWords(tokenize(List.of(itemName, type), equipment, equipmentSynonyms),
+                    tokenizeEach(equipmentTagNames)));
         }
 
         /**
-         * Collects the words that name the item itself: its point label and semantic tags.
+         * Collects the words that name the item itself: its point label, synonyms and semantic tags.
          */
-        Set<String> namingTokens() {
+        ItemWords namingTokens() {
+            return new ItemWords(tokenize(List.of(point), synonyms, tags), tokenizeEach(tagNames));
+        }
+
+        @SafeVarargs
+        private static Set<String> tokenize(List<String>... texts) {
             Set<String> tokens = new HashSet<>();
-            tokenizeInto(null, point, tokens);
-            tags.forEach(tag -> tokenizeInto(null, tag, tokens));
+            for (List<String> list : texts) {
+                list.forEach(text -> tokenizeInto(null, text, tokens));
+            }
             return Set.copyOf(tokens);
+        }
+
+        private static List<Set<String>> tokenizeEach(List<String> names) {
+            return names.stream().map(name -> tokenize(List.of(name))).filter(tokens -> !tokens.isEmpty()).toList();
         }
     }
 
     private static void traverseParentGroups(ItemRegistry itemRegistry, SemanticTagRegistry semanticTagRegistry,
-            List<String> groupNames, int depth, Set<String> locations, Set<String> equipment, Set<String> visited) {
+            List<String> groupNames, int depth, List<Item> locations, List<Item> equipment, Set<String> visited) {
         if (depth > MAX_GROUP_DEPTH || groupNames.isEmpty()) {
             return;
         }
@@ -303,16 +435,50 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (group == null) {
                 continue;
             }
-            String groupLabel = group.getLabel();
-            String displayName = groupLabel != null && !groupLabel.isBlank() ? groupLabel.trim() : group.getName();
             if (isLocationItem(group, semanticTagRegistry)) {
-                locations.add(displayName);
+                locations.add(group);
             } else if (isEquipmentItem(group, semanticTagRegistry)) {
-                equipment.add(displayName);
+                equipment.add(group);
             }
             traverseParentGroups(itemRegistry, semanticTagRegistry, group.getGroupNames(), depth + 1, locations,
                     equipment, visited);
         }
+    }
+
+    private static List<String> displayNames(List<Item> groups) {
+        return groups.stream().map(group -> {
+            String label = group.getLabel();
+            return label != null && !label.isBlank() ? label.trim() : group.getName();
+        }).distinct().toList();
+    }
+
+    /**
+     * Reads the synonyms metadata of the items. Its value is a comma-separated list of names.
+     */
+    private static List<String> synonymsOf(List<Item> items, MetadataRegistry metadataRegistry) {
+        List<String> synonyms = new ArrayList<>();
+        for (Item item : items) {
+            Metadata metadata = metadataRegistry.get(new MetadataKey(SYNONYMS_NAMESPACE, item.getName()));
+            if (metadata != null) {
+                Arrays.stream(metadata.getValue().split(",")).map(String::trim).filter(synonym -> !synonym.isEmpty())
+                        .forEach(synonyms::add);
+            }
+        }
+        return List.copyOf(synonyms);
+    }
+
+    private static List<String> tagLabelsAndSynonyms(List<Item> items, SemanticTagRegistry semanticTagRegistry,
+            SemanticsService semanticsService, Locale locale) {
+        List<String> names = new ArrayList<>();
+        for (Item item : items) {
+            for (String tag : item.getTags()) {
+                Class<? extends Tag> tagClass = semanticTagRegistry.getTagClassById(tag);
+                if (tagClass != null) {
+                    names.addAll(semanticsService.getLabelAndSynonyms(tagClass, locale));
+                }
+            }
+        }
+        return List.copyOf(names);
     }
 
     private static Set<String> collectDescriptionOptions(Item item, @Nullable Locale locale) {
@@ -405,7 +571,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         Set<String> queryLocationTokens = rawLocation != null && !rawLocation.isBlank()
                 ? tokenizeQuery(locale, rawLocation)
                 : Set.of();
-        Set<String> queryTargetTokens = without(rawDevice != null && !rawDevice.isBlank()
+        Set<String> queryTargetTokens = difference(rawDevice != null && !rawDevice.isBlank()
                 ? tokenizeQuery(locale, rawDevice)
                 : (rawUtterance != null && !rawUtterance.isBlank() ? tokenizeQuery(locale, rawUtterance) : Set.of()),
                 speakerRoomTokens);
@@ -452,6 +618,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             deviceTerms = queryTerms.stream().filter(term -> !valueTokens.contains(term.token())).toList();
         }
 
+        Set<String> requestWords = requestWords(queryTerms);
         List<Candidate> candidates = new ArrayList<>();
         for (IndexedItem indexed : index.values()) {
             Item item = itemRegistry.get(indexed.itemName());
@@ -459,11 +626,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 // Removed, and the removal is still queued
                 continue;
             }
-            float targetEvidence = targetEvidence(queryTerms, indexed.groundingTokens());
+            float targetEvidence = targetEvidence(queryTerms, indexed.groundingTokens().heardIn(requestWords));
+            Tokens itemLocationTokens = indexed.locationTokens().heardIn(requestWords);
+            Tokens itemTokens = indexed.targetTokens().heardIn(requestWords).plus(itemLocationTokens);
             // A named location must be matched, by the item's location or its own name (e.g. "front door"), otherwise
             // an item elsewhere (or a group spanning all locations) would be controlled
-            if (!locationTerms.isEmpty() && locationEvidence(locationTerms,
-                    union(indexed.locationTokens(), indexed.targetTokens())) == 0.0f) {
+            if (!locationTerms.isEmpty() && !namesLocation(locationTerms, itemTokens)) {
                 continue;
             }
             // Reading the options is slow. Only do it for the items the request names.
@@ -476,29 +644,30 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                     || (requiredLocation != null && !isBelowGroup(item, requiredLocation, Integer.MAX_VALUE))) {
                 continue;
             }
-            Set<String> itemTokens = union(indexed.targetTokens(), indexed.locationTokens());
             boolean fitsSpeakerLocation = preferredLocation != null
                     && isBelowGroup(item, preferredLocation, Integer.MAX_VALUE)
-                    && unexplainedTerms(deviceTerms,
-                            union(indexed.targetTokens(), without(indexed.locationTokens(), outerLocationTokens)))
-                            .isEmpty();
+                    && unexplainedTerms(deviceTerms, indexed.targetTokens()
+                            .plus(indexed.locationTokens().minus(outerLocationTokens)).heardIn(requestWords)).isEmpty();
             float score = dotProduct(queryVector, indexed.embedding());
+            // Only the item's own words raise the score. Tag names are shared by too many items.
+            Set<String> locationTokens = indexed.locationTokens().own();
+            Set<String> targetTokens = indexed.targetTokens().own();
             if (!queryLocationTokens.isEmpty()) {
-                float locRatio = overlapRatio(queryLocationTokens, indexed.locationTokens());
+                float locRatio = overlapRatio(queryLocationTokens, locationTokens);
                 if (locRatio > 0.0f) {
                     score += 0.15f * locRatio;
-                } else if (indexed.locationTokens().isEmpty()) {
-                    score += 0.06f * overlapRatio(queryLocationTokens, indexed.targetTokens());
+                } else if (locationTokens.isEmpty()) {
+                    score += 0.06f * overlapRatio(queryLocationTokens, targetTokens);
                 }
             } else if (fitsSpeakerLocation) {
                 // Scored like a spoken location to meet the same threshold as when the room is named
                 score += 0.15f;
             }
             if (!queryTargetTokens.isEmpty()) {
-                score += 0.12f * overlapRatio(queryTargetTokens, indexed.targetTokens());
+                score += 0.12f * overlapRatio(queryTargetTokens, targetTokens);
             }
             if (!utteranceTieTokens.isEmpty()) {
-                score += 0.06f * overlapRatio(utteranceTieTokens, indexed.targetTokens());
+                score += 0.06f * overlapRatio(utteranceTieTokens, targetTokens);
             }
             if (isColorValue && CoreItemFactory.COLOR.equals(ItemUtil.getMainItemType(item.getType()))) {
                 score += 0.06f;
@@ -510,8 +679,8 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             int pointPreference = pointPreference(intent, item);
             score += 0.04f * pointPreference;
             candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()), itemTokens,
-                    targetEvidence, locationEvidence(queryTerms, indexed.locationTokens()),
-                    coverage(queryTerms, indexed.labelTokens()), fitsSpeakerLocation, pointPreference, throughOption));
+                    targetEvidence, locationEvidence(queryTerms, itemLocationTokens),
+                    coverage(queryTerms, indexed.nameTokens()), fitsSpeakerLocation, pointPreference, throughOption));
         }
         // Skip options of equipment that has its own on/off switch, e.g. a speaker's repeat mode. Keep the option if
         // the request names it.
@@ -582,10 +751,10 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
-     * Returns all items in the location that accept the intent and whose own label or tags name the device. Their
-     * equipment, name and type do not count. Other device words must name its location. Words of the floor around the
-     * location name other rooms too and do not count. Measurements, status and color
-     * temperature points are left out. So are items that voice control may not change.
+     * Returns all items in the location that accept the intent and whose own label, synonyms or tags name the device.
+     * Their equipment, name and type do not count. Other device words must name its location. Words of the floor around
+     * the location name other rooms too and do not count. Measurements, status and color temperature points are left
+     * out. So are items that voice control may not change.
      * <p>
      * A relative change or a new value applies to the setpoints among the matches if there are any. Of the points of
      * one
@@ -605,6 +774,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         LanguageSupport language = LanguageRegistry.forLocale(locale);
         List<QueryTerm> deviceTerms = device != null ? extractQueryTerms(locale, intent, device, null, null)
                 : List.of();
+        Set<String> requestWords = requestWords(deviceTerms);
         boolean temperature = device != null && language.namesTemperature(device);
         boolean relative = intent == Intent.INCREASE || intent == Intent.DECREASE;
         Set<String> outerLocationTokens = outerLocationTokens(location);
@@ -617,15 +787,14 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                     || isColorTemperature(item, language) || (!temperature && isLabeledTemperature(item, language))
                     || (relative && item.getState() instanceof UnDefType)
                     || (intent == Intent.SET_VALUE && !acceptsNumber(item))
-                    || (device != null
-                            && (targetEvidence(deviceTerms, indexed.namingTokens()) == 0.0f
-                                    || !unexplainedTerms(deviceTerms,
-                                            union(indexed.namingTokens(),
-                                                    without(indexed.locationTokens(), outerLocationTokens)))
-                                            .isEmpty()))) {
+                    || (device != null && (targetEvidence(deviceTerms,
+                            indexed.namingTokens().heardIn(requestWords)) == 0.0f
+                            || !unexplainedTerms(deviceTerms, indexed.namingTokens()
+                                    .plus(indexed.locationTokens().minus(outerLocationTokens)).heardIn(requestWords))
+                                    .isEmpty()))) {
                 continue;
             }
-            coverageByItem.put(item, coverage(deviceTerms, indexed.labelTokens()));
+            coverageByItem.put(item, coverage(deviceTerms, indexed.nameTokens()));
         }
         if (relative || intent == Intent.SET_VALUE) {
             // E.g. "Heat Setpoint" rather than "Temperature Calibration"
@@ -686,7 +855,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * @param fitsSpeakerLocation whether the item is in the speaker's location and explains every device word
      * @param throughOption whether the item is switched on or off through one of its options
      */
-    private record Candidate(ScoredItem scored, Set<String> itemTokens, float targetEvidence, float locationEvidence,
+    private record Candidate(ScoredItem scored, Tokens itemTokens, float targetEvidence, float locationEvidence,
             float labelCoverage, boolean fitsSpeakerLocation, int pointPreference, boolean throughOption) {
 
         /**
@@ -729,6 +898,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         boolean hitsAny(Set<String> itemTokens) {
             return hitsExactly(itemTokens)
                     || alternatives.stream().flatMap(List::stream).anyMatch(itemTokens::contains);
+        }
+
+        boolean hitsAny(Tokens itemTokens) {
+            return hitsAny(itemTokens.own()) || hitsAny(itemTokens.fromTags());
+        }
+
+        /**
+         * Scores a match on a tag name lower than one on the item's own words. See {@link #TAG_WEIGHT}.
+         */
+        float match(Tokens itemTokens, boolean combineAlternatives) {
+            return Math.max(match(itemTokens.own(), combineAlternatives),
+                    TAG_WEIGHT * match(itemTokens.fromTags(), combineAlternatives));
         }
 
         /**
@@ -776,7 +957,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * Returns the utterance words, other than action words, that the item does not explain. The plural and singular
      * forms the tokenizer emits for a word count as one: "temperatures" is explained by a "Temperature" item.
      */
-    private static List<String> unexplainedTerms(List<QueryTerm> queryTerms, Set<String> itemTokens) {
+    private static List<String> unexplainedTerms(List<QueryTerm> queryTerms, Tokens itemTokens) {
         Set<String> explained = new HashSet<>();
         for (QueryTerm term : queryTerms) {
             if (term.actionWord() || term.hitsAny(itemTokens)) {
@@ -790,7 +971,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     /**
      * Sums how well the utterance words that may name a device or property match the given item tokens.
      */
-    private static float targetEvidence(List<QueryTerm> queryTerms, Set<String> itemTokens) {
+    private static float targetEvidence(List<QueryTerm> queryTerms, Tokens itemTokens) {
         float evidence = 0.0f;
         for (QueryTerm term : queryTerms) {
             if (term.names()) {
@@ -800,7 +981,7 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         return evidence;
     }
 
-    private static float locationEvidence(List<QueryTerm> queryTerms, Set<String> itemTokens) {
+    private static float locationEvidence(List<QueryTerm> queryTerms, Tokens itemTokens) {
         float evidence = 0.0f;
         for (QueryTerm term : queryTerms) {
             evidence += term.match(itemTokens, true);
@@ -809,15 +990,45 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
-     * Returns the fraction of the item's (non-location) label words mentioned in the utterance.
+     * Returns true if the item's location or its own name matches the location in the request. A match on tag names
+     * alone needs every word of the requested location to match. Many locations share a tag such as "Room". "Guest
+     * room" must not match every room.
      */
-    private static float coverage(List<QueryTerm> queryTerms, Set<String> labelTokens) {
-        if (labelTokens.isEmpty()) {
-            return 0.0f;
+    private static boolean namesLocation(List<QueryTerm> locationTerms, Tokens itemTokens) {
+        if (locationTerms.stream().anyMatch(term -> term.hitsAny(itemTokens.own()))) {
+            return true;
         }
-        long covered = labelTokens.stream()
-                .filter(token -> queryTerms.stream().anyMatch(term -> term.hitsAny(Set.of(token)))).count();
-        return (float) covered / labelTokens.size();
+        return locationEvidence(locationTerms, itemTokens) > 0.0f
+                && unexplainedTerms(locationTerms, itemTokens).isEmpty();
+    }
+
+    /**
+     * Returns the words of the request and words with the same meaning, e.g. "shutter" for "blinds". A tag name
+     * matches if all of its words are in this list.
+     */
+    private static Set<String> requestWords(List<QueryTerm> queryTerms) {
+        Set<String> words = new HashSet<>();
+        for (QueryTerm term : queryTerms) {
+            words.add(term.token());
+            term.alternatives().forEach(words::addAll);
+        }
+        return words;
+    }
+
+    /**
+     * Returns the share of the words of the item's label or synonym that are in the request. The best label or
+     * synonym is used. Words of the location are left out.
+     */
+    private static float coverage(List<QueryTerm> queryTerms, List<Set<String>> nameTokens) {
+        float best = 0.0f;
+        for (Set<String> tokens : nameTokens) {
+            if (!tokens.isEmpty()) {
+                long covered = tokens.stream()
+                        .filter(token -> queryTerms.stream().anyMatch(term -> term.hitsAny(Set.of(token)))).count();
+                best = Math.max(best, (float) covered / tokens.size());
+            }
+        }
+        return best;
     }
 
     private static int pointPreference(Intent intent, Item item) {
@@ -1005,21 +1216,27 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (!active) {
                 return;
             }
-            ItemDocument document = describeItem(item, itemRegistry, semanticTagRegistry, locale);
+            ItemDocument document = describeItem(item, itemRegistry, semanticTagRegistry, metadataRegistry,
+                    semanticsService, locale);
             String docText = document.text();
             String title = label.trim();
-            float[] embedding = embedder.embedDocument(title, docText);
-            Set<String> locationTokens = document.locationTokens();
-            Set<String> targetTokens = document.targetTokens();
-            Set<String> groundingTokens = new HashSet<>(targetTokens);
-            groundingTokens.removeAll(locationTokens);
-            Set<String> namingTokens = new HashSet<>(document.namingTokens());
-            namingTokens.removeAll(locationTokens);
-            Set<String> labelTokens = new HashSet<>();
-            tokenizeInto(null, title, labelTokens);
-            labelTokens.removeAll(locationTokens);
+            // Keep the embedding if the text did not change, e.g. after a new synonym of the item's location. The title
+            // is the label. It is part of the text too.
+            IndexedItem previous = index.get(itemName);
+            float[] embedding = previous != null && previous.documentText().equals(docText) ? previous.embedding()
+                    : embedder.embedDocument(title, docText);
+            ItemWords locationTokens = document.locationTokens();
+            ItemWords targetTokens = document.targetTokens();
+            // Leave out the words of the location's label and synonyms. Keep the words of its tags. They may name the
+            // items in it, e.g. "boiler" in a room tagged "Boiler Room".
+            Set<String> locationNames = locationTokens.own();
+            List<Set<String>> nameTokens = Stream.concat(Stream.of(title), document.synonyms().stream()).map(name -> {
+                Set<String> tokens = new HashSet<>();
+                tokenizeInto(null, name, tokens);
+                return Set.copyOf(difference(tokens, locationNames));
+            }).toList();
             target.put(itemName, new IndexedItem(itemName, docText, embedding, locationTokens, targetTokens,
-                    Set.copyOf(groundingTokens), Set.copyOf(namingTokens), Set.copyOf(labelTokens)));
+                    targetTokens.minus(locationNames), document.namingTokens().minus(locationNames), nameTokens));
         } catch (RuntimeException e) {
             // Do not keep a stale entry for an item that could not be reindexed
             target.remove(item.getName());
@@ -1036,23 +1253,32 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     /**
      * Returns the words of the locations the given location is in, e.g. "ground floor" for a living room. Such words
-     * name other rooms too. Words of the location's own label are left out.
+     * name other rooms too. Words of the location's own names are left out.
      */
     private Set<String> outerLocationTokens(String location) {
         Item group = itemRegistry.get(location);
         if (group == null) {
             return Set.of();
         }
-        Set<String> outerLocations = new LinkedHashSet<>();
+        List<Item> outerLocations = new ArrayList<>();
         traverseParentGroups(itemRegistry, semanticTagRegistry, group.getGroupNames(), 1, outerLocations,
-                new HashSet<>(), new HashSet<>(Set.of(location)));
+                new ArrayList<>(), new HashSet<>(Set.of(location)));
         Set<String> tokens = new HashSet<>();
-        outerLocations.forEach(label -> tokenizeInto(null, label, tokens));
-        String label = group.getLabel();
+        namesOf(outerLocations).forEach(name -> tokenizeInto(null, name, tokens));
         Set<String> ownTokens = new HashSet<>();
-        tokenizeInto(null, label != null && !label.isBlank() ? label : location, ownTokens);
+        namesOf(List.of(group)).forEach(name -> tokenizeInto(null, name, ownTokens));
         tokens.removeAll(ownTokens);
         return tokens;
+    }
+
+    /**
+     * Returns the labels, synonyms and tag names of the locations.
+     */
+    private List<String> namesOf(List<Item> locations) {
+        return Stream
+                .of(displayNames(locations), synonymsOf(locations, metadataRegistry),
+                        tagLabelsAndSynonyms(locations, semanticTagRegistry, semanticsService, indexLocale))
+                .flatMap(List::stream).toList();
     }
 
     /**
@@ -1114,6 +1340,38 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             dispatchAsync(() -> {
                 accessReconciliationPending.set(false);
                 reconcileAccess();
+            });
+        }
+    }
+
+    /**
+     * Reindexes an item when its synonyms change. For a Location or Equipment group, the items in it are reindexed
+     * too. The group's synonyms are part of their words.
+     */
+    private void onMetadataChanged(Metadata metadata) {
+        if (!SYNONYMS_NAMESPACE.equals(metadata.getUID().getNamespace())) {
+            return;
+        }
+        String itemName = metadata.getUID().getItemName();
+        // Reloading an items file removes and re-adds the synonyms of every item in it. Reindex each item only once.
+        if (pendingSynonymChanges.add(itemName)) {
+            dispatchAsync(() -> {
+                pendingSynonymChanges.remove(itemName);
+                indexSingleItem(itemName);
+                Item item = itemRegistry.get(itemName);
+                if (item != null && isSemanticGroup(item)) {
+                    reindexItemsBelow(itemName);
+                }
+            });
+        }
+    }
+
+    private void onTagsChanged() {
+        // Custom tags are often added many at once. Rebuild only once for all of them.
+        if (tagRebuildPending.compareAndSet(false, true)) {
+            dispatchAsync(() -> {
+                tagRebuildPending.set(false);
+                rebuildIndex();
             });
         }
     }
@@ -1282,10 +1540,10 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         return union;
     }
 
-    private static Set<String> without(Set<String> tokens, Set<String> removed) {
-        Set<String> rest = new HashSet<>(tokens);
-        rest.removeAll(removed);
-        return rest;
+    private static Set<String> difference(Set<String> first, Set<String> second) {
+        Set<String> difference = new HashSet<>(first);
+        difference.removeAll(second);
+        return difference;
     }
 
     private static float overlapRatio(Set<String> queryTokens, Set<String> itemTokens) {
