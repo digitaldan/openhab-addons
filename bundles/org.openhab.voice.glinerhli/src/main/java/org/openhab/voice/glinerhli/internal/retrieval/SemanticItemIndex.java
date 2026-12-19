@@ -513,7 +513,15 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         }
 
         List<Candidate> selectable = candidates;
-        if (queryLocationTokens.isEmpty()) {
+        if (requiredLocation != null) {
+            // Without the fallback to other locations, an item explaining only part of the device, e.g. the ceiling
+            // light for "the porch light here", would be the only candidate left
+            selectable = candidates.stream().filter(Candidate::fitsSpeakerLocation).toList();
+            if (selectable.isEmpty()) {
+                logger.debug("Rejecting '{}' as no item in the speaker's location fits", rawUtterance);
+                return List.of();
+            }
+        } else if (queryLocationTokens.isEmpty()) {
             // Items fitting the speaker's location are selected as if it had been named
             List<Candidate> fitting = candidates.stream().filter(Candidate::fitsSpeakerLocation).toList();
             if (!fitting.isEmpty()) {
