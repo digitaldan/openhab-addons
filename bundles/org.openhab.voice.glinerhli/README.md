@@ -81,6 +81,22 @@ A request is not executed when:
 
 To lock or unlock doors, use another interpreter or a rule: words such as "lock" are deliberately not mapped to commands.
 
+### Location-Aware Requests
+
+A voice dialog can be registered with a location Item.
+Requests from such a dialog use the room you are in.
+For example, "Turn off the heating" turns off the heating in that room.
+"What is the temperature?" answers with the temperature of that room.
+
+- A room you name takes precedence over the room you are in.
+  If the name fits several rooms, the one you are in is used.
+  For example, "the office" picks the front office when you are in it.
+- "This room" and "here" mean the room you are in.
+  If nothing there matches, the request is declined.
+- Otherwise, if nothing in the room you are in matches the device you name, all Items are searched.
+- "Turn off all lights" applies to the whole home unless you name a room or say "here".
+- If several Items in the room match equally well, the request is declined.
+
 ## Combining Interpreters
 
 openHAB tries the interpreters of the **Default Human Language Interpreter** setting one after another, until one of them handles the request.

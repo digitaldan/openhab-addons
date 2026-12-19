@@ -335,20 +335,40 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * Returns no match unless the utterance names the item's device or property (location words alone do not count)
      * and identifies a single item: if another candidate matches the utterance words at least as well, the request is
      * ambiguous and rejected to prevent a wrong item being controlled.
+     * <p>
+     * If the speaker's location is known, items in that location that match the requested device are preferred. A
+     * spoken location or an "all" request overrides the location. If the spoken location matches several rooms, e.g.
+     * "the office" with a front and a back office, the speaker's location decides. Words of the floor around the
+     * speaker's location name other rooms too and do not count. A spoken "this room" or "here" limits the request to
+     * the speaker's location: it is rejected if nothing there matches or the location is unknown.
      *
      * @param parsed Stage 1 extraction result
      * @param rawUtterance original user utterance, used for lexical matching and when device/location slots are missing
      * @param locale active user utterance locale
      * @param topK maximum results for normal single-target queries
+     * @param speakerLocation location group item of the speaker, if known
      * @return descending score-sorted matches, with the selected item first
      */
-    public List<ScoredItem> search(ParsedUtterance parsed, @Nullable String rawUtterance, Locale locale, int topK) {
+    public List<ScoredItem> search(ParsedUtterance parsed, @Nullable String rawUtterance, Locale locale, int topK,
+            @Nullable String speakerLocation) {
         Intent intent = parsed.intent();
         if (intent == null) {
             return List.of();
         }
         checkLocale();
         String rawLocation = parsed.location();
+        String requiredLocation = null;
+        Set<String> speakerRoomTokens = new HashSet<>();
+        if (rawLocation != null && LanguageRegistry.forLocale(locale).namesSpeakerRoom(rawLocation,
+                rawUtterance != null ? rawUtterance : rawLocation)) {
+            // Never falls back to other locations, as the request explicitly targets the speaker's location
+            if (speakerLocation == null) {
+                return List.of();
+            }
+            requiredLocation = speakerLocation;
+            tokenizeInto(locale, rawLocation, speakerRoomTokens);
+            rawLocation = null;
+        }
         String rawDevice = parsed.device();
         String targetPart = rawDevice != null && !rawDevice.isBlank() ? rawDevice.trim()
                 : (rawUtterance != null ? rawUtterance.trim() : "");
@@ -369,18 +389,22 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         Set<String> queryLocationTokens = rawLocation != null && !rawLocation.isBlank()
                 ? tokenizeQuery(locale, rawLocation)
                 : Set.of();
-        Set<String> queryTargetTokens = rawDevice != null && !rawDevice.isBlank() ? tokenizeQuery(locale, rawDevice)
-                : (rawUtterance != null && !rawUtterance.isBlank() ? tokenizeQuery(locale, rawUtterance) : Set.of());
+        Set<String> queryTargetTokens = without(rawDevice != null && !rawDevice.isBlank()
+                ? tokenizeQuery(locale, rawDevice)
+                : (rawUtterance != null && !rawUtterance.isBlank() ? tokenizeQuery(locale, rawUtterance) : Set.of()),
+                speakerRoomTokens);
         Set<String> utteranceTieTokens = Set.of();
         if (rawDevice != null && !rawDevice.isBlank() && rawUtterance != null && !rawUtterance.isBlank()) {
             Set<String> extra = new HashSet<>(tokenizeQuery(locale, rawUtterance));
             extra.removeAll(queryTargetTokens);
             extra.removeAll(queryLocationTokens);
+            extra.removeAll(speakerRoomTokens);
             utteranceTieTokens = Set.copyOf(extra);
         }
         // Embedding similarity alone cannot reject out-of-domain utterances (unrelated text still scores high cosine
         // similarity), so a candidate must share at least one word naming its device or property with the utterance.
-        List<QueryTerm> queryTerms = extractQueryTerms(locale, intent, rawDevice, rawLocation, rawUtterance);
+        List<QueryTerm> queryTerms = extractQueryTerms(locale, intent, rawDevice, rawLocation, rawUtterance).stream()
+                .filter(term -> !speakerRoomTokens.contains(term.token())).toList();
         if (queryTerms.stream().noneMatch(QueryTerm::names)) {
             return List.of();
         }
@@ -394,6 +418,18 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 && (intent == Intent.SET_VALUE || intent == Intent.INCREASE || intent == Intent.DECREASE)
                         ? CommandMapper.parseQuantity(LanguageRegistry.forLocale(locale).normalizeValue(rawValue))
                         : null;
+        String preferredLocation = parsed.isAllScope() ? null : speakerLocation;
+        List<QueryTerm> deviceTerms = List.of();
+        Set<String> outerLocationTokens = Set.of();
+        if (preferredLocation != null) {
+            outerLocationTokens = outerLocationTokens(preferredLocation);
+            // The device slot may miss words such as "outside" in "outside light". All words but the value count.
+            Set<String> valueTokens = new HashSet<>();
+            if (rawValue != null) {
+                tokenizeInto(locale, rawValue, valueTokens);
+            }
+            deviceTerms = queryTerms.stream().filter(term -> !valueTokens.contains(term.token())).toList();
+        }
 
         List<Candidate> candidates = new ArrayList<>();
         for (IndexedItem indexed : index.values()) {
@@ -412,9 +448,16 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             if (!isAccessible(item) || !isIntentCompatible(intent, item) || targetEvidence == 0.0f
                     || (isColorValue && intent == Intent.SET_VALUE
                             && !CoreItemFactory.COLOR.equals(ItemUtil.getMainItemType(item.getType())))
-                    || !isValueUnitCompatible(valueQuantity, item)) {
+                    || !isValueUnitCompatible(valueQuantity, item)
+                    || (requiredLocation != null && !isBelowGroup(item, requiredLocation, Integer.MAX_VALUE))) {
                 continue;
             }
+            Set<String> itemTokens = union(indexed.targetTokens(), indexed.locationTokens());
+            boolean fitsSpeakerLocation = preferredLocation != null
+                    && isBelowGroup(item, preferredLocation, Integer.MAX_VALUE)
+                    && unexplainedTerms(deviceTerms,
+                            union(indexed.targetTokens(), without(indexed.locationTokens(), outerLocationTokens)))
+                            .isEmpty();
             float score = dotProduct(queryVector, indexed.embedding());
             if (!queryLocationTokens.isEmpty()) {
                 float locRatio = overlapRatio(queryLocationTokens, indexed.locationTokens());
@@ -423,6 +466,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
                 } else if (indexed.locationTokens().isEmpty()) {
                     score += 0.06f * overlapRatio(queryLocationTokens, indexed.targetTokens());
                 }
+            } else if (fitsSpeakerLocation) {
+                // Scored like a spoken location to meet the same threshold as when the room is named
+                score += 0.15f;
             }
             if (!queryTargetTokens.isEmpty()) {
                 score += 0.12f * overlapRatio(queryTargetTokens, indexed.targetTokens());
@@ -439,10 +485,9 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             }
             int pointPreference = pointPreference(intent, item);
             score += 0.04f * pointPreference;
-            candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()),
-                    union(indexed.targetTokens(), indexed.locationTokens()), targetEvidence,
-                    locationEvidence(queryTerms, indexed.locationTokens()), coverage(queryTerms, indexed.labelTokens()),
-                    pointPreference));
+            candidates.add(new Candidate(new ScoredItem(item, score, indexed.documentText()), itemTokens,
+                    targetEvidence, locationEvidence(queryTerms, indexed.locationTokens()),
+                    coverage(queryTerms, indexed.labelTokens()), fitsSpeakerLocation, pointPreference));
         }
 
         candidates.sort(Comparator.comparingDouble((Candidate c) -> c.scored().score()).reversed());
@@ -467,10 +512,26 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             return matches.stream().map(Candidate::scored).toList();
         }
 
-        Candidate best = selectLexicallyBest(candidates);
+        List<Candidate> selectable = candidates;
+        if (requiredLocation != null) {
+            // Without the fallback to other locations, an item explaining only part of the device, e.g. the ceiling
+            // light for "the porch light here", would be the only candidate left
+            selectable = candidates.stream().filter(Candidate::fitsSpeakerLocation).toList();
+            if (selectable.isEmpty()) {
+                logger.debug("Rejecting '{}' as no item in the speaker's location fits", rawUtterance);
+                return List.of();
+            }
+        } else if (queryLocationTokens.isEmpty()) {
+            // Items fitting the speaker's location are selected as if it had been named
+            List<Candidate> fitting = candidates.stream().filter(Candidate::fitsSpeakerLocation).toList();
+            if (!fitting.isEmpty()) {
+                selectable = fitting;
+            }
+        }
+        Candidate best = selectLexicallyBest(selectable);
         if (best == null) {
             logger.debug("Rejecting ambiguous match for '{}': {}", rawUtterance,
-                    candidates.stream().limit(3).map(c -> c.scored().item().getName()).toList());
+                    selectable.stream().limit(3).map(c -> c.scored().item().getName()).toList());
             return List.of();
         }
         if (intent == Intent.QUERY_STATE) {
@@ -499,19 +560,26 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
 
     /**
      * @param itemTokens target and location tokens of the item
+     * @param fitsSpeakerLocation whether the item is in the speaker's location and explains every device word
      */
     private record Candidate(ScoredItem scored, Set<String> itemTokens, float targetEvidence, float locationEvidence,
-            float labelCoverage, int pointPreference) {
+            float labelCoverage, boolean fitsSpeakerLocation, int pointPreference) {
 
         /**
-         * Compares the lexical evidence; the point type only decides between candidates named equally well.
+         * Compares the lexical evidence. Ties are broken by the speaker's location, then by the point type.
          */
         boolean matchesAtLeastAsWellAs(Candidate other) {
             boolean lexicallyAtLeast = targetEvidence >= other.targetEvidence
                     && locationEvidence >= other.locationEvidence && labelCoverage >= other.labelCoverage;
             boolean lexicallyEqual = targetEvidence == other.targetEvidence
                     && locationEvidence == other.locationEvidence && labelCoverage == other.labelCoverage;
-            return lexicallyAtLeast && (!lexicallyEqual || pointPreference >= other.pointPreference);
+            if (!lexicallyEqual) {
+                return lexicallyAtLeast;
+            }
+            if (fitsSpeakerLocation != other.fitsSpeakerLocation) {
+                return fitsSpeakerLocation;
+            }
+            return pointPreference >= other.pointPreference;
         }
 
         boolean dominates(Candidate other) {
@@ -827,6 +895,27 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
     }
 
     /**
+     * Returns the words of the locations the given location is in, e.g. "ground floor" for a living room. Such words
+     * name other rooms too. Words of the location's own label are left out.
+     */
+    private Set<String> outerLocationTokens(String location) {
+        Item group = itemRegistry.get(location);
+        if (group == null) {
+            return Set.of();
+        }
+        Set<String> outerLocations = new LinkedHashSet<>();
+        traverseParentGroups(itemRegistry, semanticTagRegistry, group.getGroupNames(), 1, outerLocations,
+                new HashSet<>(), new HashSet<>(Set.of(location)));
+        Set<String> tokens = new HashSet<>();
+        outerLocations.forEach(label -> tokenizeInto(null, label, tokens));
+        String label = group.getLabel();
+        Set<String> ownTokens = new HashSet<>();
+        tokenizeInto(null, label != null && !label.isBlank() ? label : location, ownTokens);
+        tokens.removeAll(ownTokens);
+        return tokens;
+    }
+
+    /**
      * Reindexes the indexed items whose documents name the given group as Location or Equipment. The items are found
      * by their group names, as the item registry removes all members from a group before notifying its removal or
      * update.
@@ -839,16 +928,16 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
             Item item = itemRegistry.get(itemName);
             if (item == null) {
                 index.remove(itemName);
-            } else if (isBelowGroup(item, groupName)) {
+            } else if (isBelowGroup(item, groupName, MAX_GROUP_DEPTH)) {
                 indexSingleItem(itemName);
             }
         }
     }
 
-    private boolean isBelowGroup(Item item, String groupName) {
+    private boolean isBelowGroup(Item item, String groupName, int maxDepth) {
         Set<String> visited = new HashSet<>();
         List<String> layer = item.getGroupNames();
-        for (int depth = 1; depth <= MAX_GROUP_DEPTH && !layer.isEmpty(); depth++) {
+        for (int depth = 1; depth <= maxDepth && !layer.isEmpty(); depth++) {
             List<String> nextLayer = new ArrayList<>();
             for (String name : layer) {
                 if (name.equals(groupName)) {
@@ -1051,6 +1140,12 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         Set<String> union = new HashSet<>(first);
         union.addAll(second);
         return union;
+    }
+
+    private static Set<String> without(Set<String> tokens, Set<String> removed) {
+        Set<String> rest = new HashSet<>(tokens);
+        rest.removeAll(removed);
+        return rest;
     }
 
     private static float overlapRatio(Set<String> queryTokens, Set<String> itemTokens) {

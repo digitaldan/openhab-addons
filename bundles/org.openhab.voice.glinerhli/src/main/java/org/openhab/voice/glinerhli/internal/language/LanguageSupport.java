@@ -61,6 +61,12 @@ public interface LanguageSupport {
     boolean isQueryStopWord(String word);
 
     /**
+     * Returns {@code true} if the location slot is part of a phrase of the utterance that means the room the speaker is
+     * in, e.g. "room" in "Turn off the heating in this room".
+     */
+    boolean namesSpeakerRoom(String location, String utterance);
+
+    /**
      * Returns {@code true} if the {@code action_phrase} or full utterance contains a preposition indicating an
      * absolute target value (e.g. {@code to}).
      */

@@ -72,6 +72,20 @@ class LanguageSupportTest {
     }
 
     @Test
+    void recognizesTheSpeakerRoom() {
+        assertTrue(english.namesSpeakerRoom("room", "Turn off the heating in this room"));
+        assertTrue(english.namesSpeakerRoom("This  Room", "Turn off the heating in this room"));
+        assertTrue(english.namesSpeakerRoom("here", "Is it warm here?"));
+        assertFalse(english.namesSpeakerRoom("room", "Turn on the light in Oliver's room"));
+        assertFalse(english.namesSpeakerRoom("living room", "Turn on the living room light in this room"));
+        assertFalse(english.namesSpeakerRoom("there", "Is it warm there?"));
+
+        assertTrue(german.namesSpeakerRoom("hier", "Schalte die Heizung hier aus"));
+        assertTrue(german.namesSpeakerRoom("Zimmer", "Schalte die Heizung in diesem Zimmer aus"));
+        assertFalse(german.namesSpeakerRoom("Wohnzimmer", "Schalte die Heizung im Wohnzimmer aus"));
+    }
+
+    @Test
     void resolvesSynonymPhrasesComparativesAndCompoundNouns() {
         assertTrue(english.synonyms("music", false).contains(List.of("playback")));
         assertTrue(english.synonyms("warmer", false).contains(List.of("temperature")));

@@ -51,7 +51,11 @@ import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
+import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.conversation.ConversationException;
+import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.voice.glinerhli.internal.extraction.GlinerIntentExtractor;
 import org.openhab.voice.glinerhli.internal.extraction.IntentExtractor;
 import org.openhab.voice.glinerhli.internal.language.LanguageRegistry;
@@ -259,6 +263,30 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
 
     @Override
     public String interpret(Locale locale, String text) throws InterpretationException {
+        return interpretWithLocation(locale, text, null);
+    }
+
+    /**
+     * Prefers items in the location of the dialog, if known. See {@link SemanticItemIndex#search}.
+     */
+    @Override
+    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+        Conversation.Message message = interpreterContext.conversation().getLastMessage();
+        if (message == null || message.role() != ConversationRole.USER) {
+            throw new InterpretationException("Last conversation message is not a user message");
+        }
+        String response = interpretWithLocation(locale, message.content(), interpreterContext.locationItem());
+        try {
+            interpreterContext.conversation().addMessage(ConversationRole.OPENHAB, response);
+        } catch (ConversationException e) {
+            String errMsg = e.getMessage();
+            throw new UnrecoverableInterpretationException(errMsg != null ? errMsg : "Unknown conversation error");
+        }
+        return response;
+    }
+
+    private String interpretWithLocation(Locale locale, String text, @Nullable String speakerLocation)
+            throws InterpretationException {
         if (text.isBlank()) {
             throw new InterpretationException(i18n.getText(locale, "glinerhli.error.empty_input", "Empty input."));
         }
@@ -268,7 +296,7 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
                     i18n.getText(locale, "glinerhli.error.unsupported_language", "This language is not supported."));
         }
         try {
-            return interpretSupported(locale, text);
+            return interpretSupported(locale, text, speakerLocation);
         } catch (RuntimeException e) {
             logger.warn("Unexpected error interpreting '{}': {}", text, e.getMessage(), e);
             throw new InterpretationException(
@@ -276,12 +304,13 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
         }
     }
 
-    private String interpretSupported(Locale locale, String text) throws InterpretationException {
+    private String interpretSupported(Locale locale, String text, @Nullable String speakerLocation)
+            throws InterpretationException {
         GlinerHliConfiguration currentConfig = this.config;
         float similarityThreshold = (float) currentConfig.similarityThreshold;
         // Only inference and retrieval need the engines; mapping and posting run without holding the lock, so that
         // reconfiguration and deactivation do not wait for framework calls
-        Retrieval retrieval = retrieve(locale, text, currentConfig);
+        Retrieval retrieval = retrieve(locale, text, speakerLocation, currentConfig);
         ParsedUtterance parsed = retrieval.parsed();
         List<SemanticItemIndex.ScoredItem> matches = retrieval.matches();
         List<Item> targetItems = parsed.isAllScope()
@@ -330,8 +359,8 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
      *
      * @return the parsed utterance and at least one match above the similarity threshold
      */
-    private Retrieval retrieve(Locale locale, String text, GlinerHliConfiguration currentConfig)
-            throws InterpretationException {
+    private Retrieval retrieve(Locale locale, String text, @Nullable String speakerLocation,
+            GlinerHliConfiguration currentConfig) throws InterpretationException {
         engineLock.readLock().lock();
         try {
             LifecycleState state = this.lifecycleState;
@@ -361,10 +390,12 @@ public class GlinerHumanLanguageInterpreter implements HumanLanguageInterpreter 
             }
 
             // Stage 2: Semantic Item Retrieval
-            List<SemanticItemIndex.ScoredItem> matches = engines.itemIndex().search(parsed, text, locale, SEARCH_TOP_K);
+            List<SemanticItemIndex.ScoredItem> matches = engines.itemIndex().search(parsed, text, locale, SEARCH_TOP_K,
+                    speakerLocation);
             if (logger.isDebugEnabled()) {
-                logger.debug("Stage 2 candidates for '{}': {}", text, matches.stream()
-                        .map(m -> String.format(Locale.ROOT, "%s=%.3f", m.item().getName(), m.score())).toList());
+                logger.debug("Stage 2 candidates for '{}' (speaker location {}): {}", text, speakerLocation,
+                        matches.stream().map(m -> String.format(Locale.ROOT, "%s=%.3f", m.item().getName(), m.score()))
+                                .toList());
             }
             if (matches.isEmpty() || matches.getFirst().score() < (float) currentConfig.similarityThreshold) {
                 throw new InterpretationException(i18n.getText(locale, "glinerhli.error.no_matching_item",

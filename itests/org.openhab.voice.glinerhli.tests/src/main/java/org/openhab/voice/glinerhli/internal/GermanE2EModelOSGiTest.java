@@ -172,7 +172,20 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 // Locks
                 command("Schalte das Schloss der Garagentür ein", "Garage_BackDoor_Lock", OnOffType.ON), //
                 command("Schalte das Schloss der Garagentür aus", "Garage_BackDoor_Lock", OnOffType.OFF), //
-                command("Schalte das Schloss der Haustür ein", "GroundFloor_Corridor_FrontDoor_Lock", OnOffType.ON));
+                command("Schalte das Schloss der Haustür ein", "GroundFloor_Corridor_FrontDoor_Lock", OnOffType.ON), //
+                // Speaker's location
+                commandIn("gOffice", "Stell die Lautstärke auf 30 Prozent", "Office_Speaker_Volume",
+                        QuantityType.valueOf("30 %")), //
+                commandIn("gBedroom", "Stell die Temperatur auf 19 Grad", "Bedroom_HVAC_TemperatureSet",
+                        QuantityType.valueOf("19 °C")), //
+                commandIn("gOffice", "Schalte die Heizung aus", "Office_HVAC_Heating", OnOffType.OFF), //
+                commandIn("gOffice", "Schalte die Heizung in der Küche ein", "Kitchen_HVAC_Heating", OnOffType.ON), //
+                commandIn("gLivingRoom", "Öffne den Rollladen", "LivingRoom_Shutter", UpDownType.UP), //
+                commandIn("gLivingRoom", "Schalte die Klimaanlage ein", "LivingRoom_HVAC_AC", OnOffType.ON), //
+                commandIn("gLivingRoom", "Pausiere die Musik", "LivingRoom_Receiver_Playback", PlayPauseType.PAUSE), //
+                commandIn("gLivingRoom", "Nächster Titel", "LivingRoom_Receiver_Playback", NextPreviousType.NEXT), //
+                commandIn("gLivingRoom", "Mach es heller", "LivingRoom_CeilingLight", IncreaseDecreaseType.INCREASE), //
+                commandIn("gOffice", "Schalte die Heizung hier aus", "Office_HVAC_Heating", OnOffType.OFF));
     }
 
     @Override
@@ -232,7 +245,10 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 query("Wie hoch ist die Batterieleistung?", "Battery Power is 0"), //
                 query("Welches Lied läuft im Büro?", "Sorry"), //
                 query("Wann ist Sonnenaufgang?", "Sunrise Time is"), //
-                query("Wer ist der Interpret in der Küche?", "Macklemore"));
+                query("Wer ist der Interpret in der Küche?", "Macklemore"), //
+                // Speaker's location
+                queryIn("gKitchen", "Wie ist die Temperatur?", "20,7 °C"), //
+                queryIn("gBathroom", "Wie warm ist es?", "19,0 °C"));
     }
 
     @Override
@@ -356,18 +372,19 @@ public class GermanE2EModelOSGiTest extends AbstractE2EModelOSGiTest {
                 reject("Schalte ein"), //
                 reject("Öffnen"), //
                 reject("Stell es auf 50 Prozent"), //
-                reject("Mach es heller"), //
+                rejectWithoutLocation("Mach es heller"), //
                 reject("Lauter"), //
-                reject("Nächster Titel"), //
+                rejectWithoutLocation("Nächster Titel"), //
                 // Ambiguous targets
                 reject("Mach das Licht in der Küche an"), //
                 reject("Mach das Licht im Büro an"), //
                 reject("Schalte die Heizung im Flur aus"), //
-                reject("Schalte die Heizung aus"), //
+                rejectWithoutLocation("Schalte die Heizung aus"), //
+                rejectWithoutLocation("Schalte die Heizung hier aus"), //
                 reject("Mach das Licht im Kinderzimmer an"), //
-                reject("Öffne den Rollladen"), //
-                reject("Schalte die Klimaanlage ein"), //
-                reject("Pausiere die Musik"), //
+                rejectWithoutLocation("Öffne den Rollladen"), //
+                rejectWithoutLocation("Schalte die Klimaanlage ein"), //
+                rejectWithoutLocation("Pausiere die Musik"), //
                 reject("Schalte die Heizung im Flur ein"));
     }
 }
