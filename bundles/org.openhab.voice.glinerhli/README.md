@@ -92,7 +92,8 @@ For example, "Turn off the heating" turns off the heating in that room.
   If the name fits several rooms, the one you are in is used.
   For example, "the office" picks the front office when you are in it.
 - "This room" and "here" mean the room you are in.
-- If nothing in the room you are in matches the device you name, all Items are searched.
+  If nothing there matches, the request is declined.
+- Otherwise, if nothing in the room you are in matches the device you name, all Items are searched.
 - "Turn off all lights" applies to the whole home unless you name a room or say "here".
 - If several Items in the room match equally well, the request is declined.
 

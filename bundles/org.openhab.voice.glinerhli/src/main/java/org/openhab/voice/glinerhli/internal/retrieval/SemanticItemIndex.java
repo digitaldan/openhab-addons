@@ -339,8 +339,8 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
      * If the speaker's location is known, items in that location that match the requested device are preferred. A
      * spoken location or an "all" request overrides the location. If the spoken location matches several rooms, e.g.
      * "the office" with a front and a back office, the speaker's location decides. Words of the floor around the
-     * speaker's location name other rooms too and do not count. A spoken "this room" or "here" means the speaker's
-     * location. An "all" request with it is rejected if the location is unknown.
+     * speaker's location name other rooms too and do not count. A spoken "this room" or "here" limits the request to
+     * the speaker's location: it is rejected if nothing there matches or the location is unknown.
      *
      * @param parsed Stage 1 extraction result
      * @param rawUtterance original user utterance, used for lexical matching and when device/location slots are missing
@@ -361,13 +361,11 @@ public class SemanticItemIndex implements ItemRegistryChangeListener {
         Set<String> speakerRoomTokens = new HashSet<>();
         if (rawLocation != null && LanguageRegistry.forLocale(locale).namesSpeakerRoom(rawLocation,
                 rawUtterance != null ? rawUtterance : rawLocation)) {
-            // Other requests already prefer the speaker's location
-            if (parsed.isAllScope()) {
-                if (speakerLocation == null) {
-                    return List.of();
-                }
-                requiredLocation = speakerLocation;
+            // Never falls back to other locations, as the request explicitly targets the speaker's location
+            if (speakerLocation == null) {
+                return List.of();
             }
+            requiredLocation = speakerLocation;
             tokenizeInto(locale, rawLocation, speakerRoomTokens);
             rawLocation = null;
         }

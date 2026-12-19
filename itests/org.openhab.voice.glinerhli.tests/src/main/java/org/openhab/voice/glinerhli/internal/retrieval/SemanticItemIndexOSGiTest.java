@@ -488,13 +488,20 @@ public class SemanticItemIndexOSGiTest extends AbstractGlinerHliOSGiTest {
                 "SII_Light_A");
         assertTopMatch(index, new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "temperature", "this room", null, false),
                 "What is the temperature in this room?", "SII_BackOffice", "SII_Current_Temperature");
-        // Like other requests, it falls back to the whole home
+        // Unlike other requests, it never falls back to the whole home
         ParsedUtterance poolTemperatureHere = new ParsedUtterance(Intent.QUERY_STATE, 0.9f, "pool temperature", "here",
                 null, false);
-        assertTopMatch(index, poolTemperatureHere, "What is the pool temperature here?", "SII_BackOffice",
-                "SII_Pool_Temperature");
-        assertTopMatch(index, poolTemperatureHere, "What is the pool temperature here?", "SII_Pool_Temperature");
-        // "All" requests are limited to the speaker's location
+        assertTrue(index
+                .search(poolTemperatureHere, "What is the pool temperature here?", Locale.ENGLISH, 5, "SII_BackOffice")
+                .isEmpty());
+        assertTrue(index.search(new ParsedUtterance(Intent.TURN_ON, 0.9f, "porch light", "here", null, false),
+                "Turn on the porch light here", Locale.ENGLISH, 5, "SII_FrontOffice").isEmpty());
+        // It is rejected if the speaker's location is unknown
+        assertTrue(index.search(ceilingLightHere, "Turn on the ceiling light in this room", Locale.ENGLISH, 5, null)
+                .isEmpty());
+        assertTrue(index.search(poolTemperatureHere, "What is the pool temperature here?", Locale.ENGLISH, 5, null)
+                .isEmpty());
+        // "All" requests are limited to the speaker's location too
         ParsedUtterance allLightsHere = new ParsedUtterance(Intent.TURN_OFF, 0.9f, "lights", "here", null, true);
         List<String> lightsHere = index
                 .search(allLightsHere, "Turn off all lights here", Locale.ENGLISH, 5, "SII_BackOffice").stream()
