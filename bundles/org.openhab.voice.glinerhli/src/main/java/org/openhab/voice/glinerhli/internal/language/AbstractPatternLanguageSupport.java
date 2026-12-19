@@ -120,11 +120,9 @@ public abstract class AbstractPatternLanguageSupport implements LanguageSupport 
     }
 
     /**
-     * Optional lowercase location phrases that mean the room the speaker is in, e.g. "this room".
+     * Returns the lowercase location phrases that mean the room the speaker is in, e.g. "this room".
      */
-    protected Set<String> speakerRoomPhrases() {
-        return Set.of();
-    }
+    protected abstract Set<String> speakerRoomPhrases();
 
     @Override
     public boolean isAllQuantifier(@Nullable String quantifier) {
