@@ -12,9 +12,8 @@
  */
 package org.openhab.binding.chatgpt.internal.api.dto;
 
-import java.util.function.Function;
+import java.util.Map;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
@@ -25,13 +24,7 @@ public class ChatFunction {
 
     private String name;
     private String description;
-    private Parameters parameters;
-
-    @JsonIgnore
-    private Function<Object, Object> executor;
-
-    @JsonIgnore
-    private Class<?> parametersClass;
+    private Map<String, Object> parameters;
 
     public ChatFunction() {
     }
@@ -44,16 +37,8 @@ public class ChatFunction {
         return description;
     }
 
-    public Parameters getParameters() {
+    public Map<String, Object> getParameters() {
         return parameters;
-    }
-
-    public Function<Object, Object> getExecutor() {
-        return executor;
-    }
-
-    public Class<?> getParametersClass() {
-        return parametersClass;
     }
 
     public void setName(String name) {
@@ -64,15 +49,7 @@ public class ChatFunction {
         this.description = description;
     }
 
-    public void setExecutor(Function<Object, Object> executor) {
-        this.executor = executor;
-    }
-
-    public void setParameters(Parameters requestClass) {
-        this.parameters = requestClass;
-    }
-
-    public void setParametersClass(Class<?> parametersClass) {
-        this.parametersClass = parametersClass;
+    public void setParameters(Map<String, Object> parameters) {
+        this.parameters = parameters;
     }
 }

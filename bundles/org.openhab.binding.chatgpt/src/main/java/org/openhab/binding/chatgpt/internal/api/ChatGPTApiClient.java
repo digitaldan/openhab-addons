@@ -14,13 +14,7 @@ package org.openhab.binding.chatgpt.internal.api;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -37,19 +31,11 @@ import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.http.MimeTypes;
-import org.openhab.binding.chatgpt.internal.api.dto.ChatFunction;
-import org.openhab.binding.chatgpt.internal.api.dto.ChatFunctionCall;
 import org.openhab.binding.chatgpt.internal.api.dto.ChatMessage;
 import org.openhab.binding.chatgpt.internal.api.dto.ChatRequestBody;
 import org.openhab.binding.chatgpt.internal.api.dto.ChatResponse;
-import org.openhab.binding.chatgpt.internal.api.dto.ChatToolCalls;
 import org.openhab.binding.chatgpt.internal.api.dto.ChatTools;
-import org.openhab.binding.chatgpt.internal.api.dto.Parameters;
 import org.openhab.binding.chatgpt.internal.api.dto.ToolChoice;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -123,183 +109,20 @@ public class ChatGPTApiClient {
     }
 
     /**
-     * Sends conversation history and core framework tools to the ChatGPT completions API.
+     * Sends messages and tools to the ChatGPT completions API.
      *
      * @param model the model name
-     * @param history conversation messages
-     * @param tools available tools
-     * @param systemMessageStr system prompt
+     * @param messages the messages, including the system message if any
      * @param temperature temperature
      * @param topP top_p
      * @param maxTokens max completion tokens
+     * @param tools the tools the model may call, or {@code null} if none
      * @param reasoningEffort reasoning effort level
      * @param timeoutSeconds request timeout
      * @return deserialized ChatResponse
      * @throws ChatGPTApiException if an error occurs
      */
-    public ChatResponse sendPrompt(String model, List<Conversation.Message> history, Collection<LLMTool> tools,
-            @Nullable String systemMessageStr, @Nullable Double temperature, @Nullable Double topP,
-            @Nullable Integer maxTokens, String reasoningEffort, @Nullable Integer timeoutSeconds)
-            throws ChatGPTApiException {
-        List<ChatMessage> chatMessages = new ArrayList<>();
-
-        if (systemMessageStr != null && !systemMessageStr.isBlank()) {
-            ChatMessage systemMessage = new ChatMessage();
-            systemMessage.setRole(ChatMessage.Role.SYSTEM.value());
-            systemMessage.setContent(systemMessageStr);
-            chatMessages.add(systemMessage);
-        }
-
-        // Convert internal conversation history into API-compliant ChatMessage objects.
-        // Maintain a queue of pending tool calls so TOOL_RETURN messages can match their assistant tool_calls.
-        Queue<PendingToolCall> pendingToolCalls = new LinkedList<>();
-
-        for (int i = 0; i < history.size(); i++) {
-            Conversation.Message msg = history.get(i);
-            switch (msg.role()) {
-                case USER: {
-                    ChatMessage chatMsg = new ChatMessage();
-                    chatMsg.setRole(ChatMessage.Role.USER.value());
-                    chatMsg.setContent(msg.content());
-                    chatMessages.add(chatMsg);
-                    break;
-                }
-                case OPENHAB: {
-                    ChatMessage chatMsg = new ChatMessage();
-                    chatMsg.setRole(ChatMessage.Role.ASSISTANT.value());
-                    chatMsg.setContent(msg.content());
-                    chatMessages.add(chatMsg);
-                    break;
-                }
-                case TOOL_CALL: {
-                    // Aggregate contiguous TOOL_CALL messages into a single assistant message containing tool_calls.
-                    List<ChatToolCalls> toolCallsList = new ArrayList<>();
-                    List<PendingToolCall> groupPending = new ArrayList<>();
-                    int j = i;
-                    while (j < history.size() && history.get(j).role() == ConversationRole.TOOL_CALL) {
-                        try {
-                            ChatGPTLLMToolCall toolCall = ChatGPTLLMToolCall.fromJson(history.get(j).content());
-                            String toolCallId = toolCall.id;
-                            if (toolCallId == null || toolCallId.isEmpty()) {
-                                // Synthesize a unique, deterministic ID if missing, so tool_calls and TOOL_RETURN share
-                                // a valid ID.
-                                toolCallId = "tc_" + j;
-                            }
-                            String name = toolCall.tool.replaceAll("[^a-zA-Z0-9_-]", "_");
-
-                            ChatFunctionCall cfc = new ChatFunctionCall();
-                            cfc.setName(name);
-                            cfc.setArguments(objectMapper.writeValueAsString(toolCall.params));
-
-                            ChatToolCalls ctc = new ChatToolCalls();
-                            ctc.setId(toolCallId);
-                            ctc.setType("function");
-                            ctc.setFunction(cfc);
-
-                            toolCallsList.add(ctc);
-                            groupPending.add(new PendingToolCall(toolCallId, name));
-                        } catch (Exception e) {
-                            logger.warn("Failed to parse TOOL_CALL message content: {}", e.getMessage(), e);
-                        }
-                        j++;
-                    }
-                    i = j - 1;
-
-                    // Count matching TOOL_RETURN messages answering this group.
-                    // OpenAI-compatible APIs strictly require every tool_call in an assistant message to be answered by
-                    // a tool message.
-                    // If a previous turn failed mid-execution, trim any unanswered (orphaned) tool calls.
-                    int answered = 0;
-                    for (int k = j; k < history.size() && history.get(k).role() == ConversationRole.TOOL_RETURN; k++) {
-                        answered++;
-                    }
-                    if (answered < toolCallsList.size()) {
-                        logger.debug("Dropping {} orphaned tool call(s) without a matching TOOL_RETURN",
-                                toolCallsList.size() - answered);
-                        toolCallsList.subList(answered, toolCallsList.size()).clear();
-                        groupPending.subList(answered, groupPending.size()).clear();
-                    }
-
-                    // If all tool calls in the group were orphaned, skip emitting an assistant message.
-                    if (toolCallsList.isEmpty()) {
-                        break;
-                    }
-
-                    pendingToolCalls.addAll(groupPending);
-
-                    ChatMessage assistantMsg = new ChatMessage();
-                    assistantMsg.setRole(ChatMessage.Role.ASSISTANT.value());
-                    assistantMsg.setToolCalls(toolCallsList);
-                    chatMessages.add(assistantMsg);
-                    break;
-                }
-                case TOOL_RETURN: {
-                    // Match each tool return with its corresponding pending tool call from the previous assistant
-                    // message.
-                    PendingToolCall pending = pendingToolCalls.poll();
-                    if (pending == null) {
-                        logger.trace("Skipping orphaned TOOL_RETURN");
-                        break;
-                    }
-                    ChatMessage toolMsg = new ChatMessage();
-                    toolMsg.setRole(ChatMessage.Role.TOOL.value());
-                    toolMsg.setToolCallId(pending.id);
-                    toolMsg.setName(pending.name);
-                    toolMsg.setContent(msg.content());
-                    chatMessages.add(toolMsg);
-                    break;
-                }
-                case THINKING:
-                    break;
-            }
-        }
-
-        List<ChatTools> chatToolsList = new ArrayList<>();
-        for (LLMTool tool : tools) {
-            ChatFunction function = new ChatFunction();
-            function.setName(tool.getUID().replaceAll("[^a-zA-Z0-9_-]", "_"));
-            function.setDescription(tool.getDescription(null));
-
-            Parameters parameters = new Parameters();
-            parameters.setType("object");
-            Map<String, Parameters.Property> properties = new HashMap<>();
-            List<String> required = new ArrayList<>();
-
-            for (LLMToolParam param : tool.getParamDescriptions(null)) {
-                Parameters.Property prop = new Parameters.Property();
-                prop.setDescription(param.description());
-                prop.setType(param.type().name().toLowerCase(Locale.ROOT));
-                if (!param.options().isEmpty()) {
-                    prop.setEnumValues(param.options());
-                }
-                if ("array".equals(prop.getType())) {
-                    Parameters.Property itemProp = new Parameters.Property();
-                    itemProp.setType("string");
-                    prop.setItems(itemProp);
-                }
-                properties.put(param.name(), prop);
-                if (param.required()) {
-                    required.add(param.name());
-                }
-            }
-
-            parameters.setProperties(properties);
-            if (!required.isEmpty()) {
-                parameters.setRequired(required);
-            }
-            function.setParameters(parameters);
-
-            ChatTools chatTool = new ChatTools();
-            chatTool.setType("function");
-            chatTool.setFunction(function);
-            chatToolsList.add(chatTool);
-        }
-
-        return sendPrompt(model, chatMessages, temperature, topP, maxTokens, chatToolsList, reasoningEffort,
-                timeoutSeconds);
-    }
-
-    private ChatResponse sendPrompt(String model, List<ChatMessage> messages, @Nullable Double temperature,
+    public ChatResponse sendPrompt(String model, List<ChatMessage> messages, @Nullable Double temperature,
             @Nullable Double topP, @Nullable Integer maxTokens, @Nullable List<ChatTools> tools, String reasoningEffort,
             @Nullable Integer timeoutSeconds) throws ChatGPTApiException {
         ChatRequestBody chatRequestBody = new ChatRequestBody();
@@ -470,8 +293,5 @@ public class ChatGPTApiClient {
         } catch (TimeoutException | ExecutionException | JacksonException e) {
             throw new ChatGPTApiException("Fetching models failed: " + e.getMessage(), e);
         }
-    }
-
-    private record PendingToolCall(String id, String name) {
     }
 }

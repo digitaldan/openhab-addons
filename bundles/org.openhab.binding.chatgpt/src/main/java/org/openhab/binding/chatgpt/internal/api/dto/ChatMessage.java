@@ -48,11 +48,12 @@ public class ChatMessage {
 
     private String name;
 
-    @JsonProperty("function_call")
-    ChatFunctionCall functionCall;
-
     @JsonProperty("tool_calls")
     List<ChatToolCalls> toolCalls;
+
+    // sent by some compatible servers, e.g. DeepSeek
+    @JsonProperty("reasoning_content")
+    private String reasoningContent;
 
     public String getRole() {
         return role;
@@ -60,10 +61,6 @@ public class ChatMessage {
 
     public String getContent() {
         return content;
-    }
-
-    public ChatFunctionCall getFunctionCall() {
-        return functionCall;
     }
 
     public List<ChatToolCalls> getToolCalls() {
@@ -78,16 +75,16 @@ public class ChatMessage {
         return name;
     }
 
+    public String getReasoningContent() {
+        return reasoningContent;
+    }
+
     public void setRole(String role) {
         this.role = role;
     }
 
     public void setContent(String content) {
         this.content = content;
-    }
-
-    public void setFunctionCall(ChatFunctionCall functionCall) {
-        this.functionCall = functionCall;
     }
 
     public void setToolCalls(List<ChatToolCalls> toolCalls) {

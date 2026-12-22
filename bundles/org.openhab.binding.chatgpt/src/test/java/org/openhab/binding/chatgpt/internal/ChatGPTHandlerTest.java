@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.thing.Thing;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 
 /**
  * Unit tests for {@link ChatGPTHandler}.
@@ -36,7 +37,7 @@ public class ChatGPTHandlerTest {
         Thing thing = mock(Thing.class);
         HttpClient httpClient = mock(HttpClient.class);
         TranslationProvider translationProvider = mock(TranslationProvider.class);
-        handler = new ChatGPTHandler(thing, httpClient, translationProvider);
+        handler = new ChatGPTHandler(thing, httpClient, translationProvider, mock(ToolLoop.class));
     }
 
     @Test

@@ -179,11 +179,18 @@ console.info("ChatGPT Response 3: " + response3);
 
 An `account` Thing automatically registers a human language interpreter implementation with the ID `chatgpt:<thing-id>`, where `<thing-id>` is the ID of the Thing.
 For a Thing UID of `chatgpt:account:1`, the HLI ID is `chatgpt:1`.
+The interpreter is named _ChatGPT Interpreter (Thing label)_.
 
-To configure a ChatGPT HLI as default, go to _Settings_ → _Voice_ and select _ChatGPT Human Language Interpreter_ as default.
+To configure a ChatGPT HLI as default, go to _Settings_ → _Voice_ and select _ChatGPT Interpreter (Thing label)_ as default.
 
-In that place, you can also configure the system prompt used to instruct the LLM on how to process the user's input.
-The used model, temperature, topP, and maximum output tokens parameters can be configured in the Thing configuration.
+The LLM can call openHAB's tools, for example to read and control Items.
+openHAB makes these calls and keeps the conversation, so it also decides:
+
+- which Items the LLM can see and control, see _Implicit Item Permission_ in _Settings_ → _Voice_,
+- which calls the user must confirm before they are made, for example actions with a larger impact,
+- the system prompt, which is configured in _Settings_ → _Voice_ and to which openHAB adds the Items and the location of the request.
+
+The model, temperature, topP, maximum output tokens, reasoning effort and maximum model turns are configured in the [Thing configuration](#thing-configuration).
 
 For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
 
