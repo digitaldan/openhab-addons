@@ -164,14 +164,24 @@ console.info("Gemini Response 3: " + response3);
 
 ## Human Language Interpreter
 
-The `account` Thing automatically registers a human language interpreter implementation.
+Each `account` Thing registers its own human language interpreter.
+Its id is `gemini:<thingId>`, e.g. `gemini:myaccount` for the Thing `gemini:account:myaccount`, and its label is _Gemini Interpreter (Thing label)_.
 
-To configure the Gemini HLI as default, go to _Settings_ → _Voice_ and select _Gemini Human Language Interpreter_ as default.
+To use it as default, go to _Settings_ → _Voice_ and select it as default human language interpreter.
 
-In that place, you can also configure the system prompt used to instruct the LLM on how to process the user's input.
-The used model, temperature, topP, maximum output tokens and maximum model turns parameters can be configured in the thing configuration.
+The tools the model can use, their permissions, the confirmation of tool calls and the system prompt are configured in the voice settings of openHAB, not in this binding.
+They are the same for all interpreters based on a language model.
+The model, temperature, topP, maximum output tokens and thinking level are configured on the Thing.
+The maximum model turns of the Thing limit how many requests are sent to Gemini to answer one request of the user.
 
 For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
+
+### Upgrading
+
+Earlier versions registered a single interpreter with the id `gemini` for all Gemini Things.
+If there is exactly one Gemini Thing, the upgrade tool replaces `gemini` with `gemini:<thingId>` in the default interpreter setting and dialog registrations.
+With several Gemini Things it changes nothing; set the interpreter yourself.
+Other places that use the id `gemini`, e.g. rules that call `Voice.interpret` or start a dialog with it, must be changed to `gemini:<thingId>`.
 
 ## Full Example
 
