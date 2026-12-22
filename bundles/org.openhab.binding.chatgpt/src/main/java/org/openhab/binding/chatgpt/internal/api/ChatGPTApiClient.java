@@ -46,17 +46,21 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.MissingNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The {@link ChatGPTApiClient} handles JSON mapping and HTTP REST request logic for OpenAI Chat Completions API.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Parse error responses for the reasoning_effort retry
  */
 @NonNullByDefault
 public class ChatGPTApiClient {
     private static final String PATH_CHAT_COMPLETIONS = "/chat/completions";
     private static final String PATH_MODELS = "/models";
+    private static final String PARAM_REASONING_EFFORT = "reasoning_effort";
+    private static final String CODE_UNSUPPORTED_VALUE = "unsupported_value";
 
     private final Logger logger = LoggerFactory.getLogger(ChatGPTApiClient.class);
     private final HttpClient httpClient;
@@ -147,7 +151,7 @@ public class ChatGPTApiClient {
             throw new ChatGPTApiException("Failed to serialize request body: " + e.getMessage(), e);
         }
 
-        return executeCompletionRequest(queryJson, model, timeoutSeconds, reasoningEffort);
+        return executeCompletionRequest(queryJson, model, timeoutSeconds, chatRequestBody.getReasoningEffort());
     }
 
     private ChatResponse executeCompletionRequest(String queryJson, String model, @Nullable Integer timeoutSeconds,
@@ -214,25 +218,22 @@ public class ChatGPTApiClient {
                     }
                 }
 
-                if (reasoningEffort != null && response.getStatus() == HttpStatus.BAD_REQUEST_400
-                        && errorBody.contains("reasoning_effort")) {
-                    if (errorBody.toLowerCase().contains("unrecognized request argument")) {
-                        logger.debug("Model {} doesn't support reasoning_effort; caching and retrying without it",
-                                model);
-                        modelsNotSupportingReasoningEffort.add(model);
-                        try {
-                            JsonNode jsonNode = objectMapper.readTree(queryJson);
-                            ((ObjectNode) jsonNode).remove("reasoning_effort");
-                            String retryJson = objectMapper.writeValueAsString(jsonNode);
-                            return executeCompletionRequest(retryJson, model, timeoutSeconds, null);
-                        } catch (JacksonException e) {
-                            logger.debug("Failed to remove reasoning_effort from payload for retry: {}",
-                                    e.getMessage());
-                        }
-                    } else if (errorBody.toLowerCase().contains("unsupported value")) {
+                if (reasoningEffort != null && response.getStatus() == HttpStatus.BAD_REQUEST_400) {
+                    JsonNode error = parseError(errorBody);
+                    String param = stringField(error, "param");
+                    if (PARAM_REASONING_EFFORT.equals(param)
+                            && CODE_UNSUPPORTED_VALUE.equals(stringField(error, "code"))) {
                         logger.warn(
                                 "ChatGPT API request failed due to invalid 'reasoningEffort' value, check your Thing/channel configuration: {}",
-                                errorBody);
+                                stringField(error, "message"));
+                    } else if (param == null || PARAM_REASONING_EFFORT.equals(param)) {
+                        // Some servers, e.g. Azure OpenAI, do not name the rejected parameter, so only a successful
+                        // retry shows that reasoning_effort was the cause.
+                        ChatResponse chatResponse = executeCompletionRequest(withoutReasoningEffort(queryJson), model,
+                                timeoutSeconds, null);
+                        logger.debug("Model {} doesn't support reasoning_effort, it is no longer sent", model);
+                        modelsNotSupportingReasoningEffort.add(model);
+                        return chatResponse;
                     }
                 }
 
@@ -245,6 +246,30 @@ public class ChatGPTApiClient {
         } catch (TimeoutException | ExecutionException | JacksonException e) {
             throw new ChatGPTApiException("API request failed: " + e.getMessage(), e);
         }
+    }
+
+    private String withoutReasoningEffort(String queryJson) {
+        ObjectNode query = (ObjectNode) objectMapper.readTree(queryJson);
+        query.remove(PARAM_REASONING_EFFORT);
+        return objectMapper.writeValueAsString(query);
+    }
+
+    /**
+     * Returns the error object of an OpenAI-style error response, or the whole response if it has none.
+     */
+    private JsonNode parseError(String body) {
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            JsonNode error = root.get("error");
+            return error != null && error.isObject() ? error : root;
+        } catch (JacksonException e) {
+            return MissingNode.getInstance();
+        }
+    }
+
+    private static @Nullable String stringField(JsonNode node, String name) {
+        JsonNode value = node.get(name);
+        return value != null && value.isString() ? value.asString() : null;
     }
 
     /**
