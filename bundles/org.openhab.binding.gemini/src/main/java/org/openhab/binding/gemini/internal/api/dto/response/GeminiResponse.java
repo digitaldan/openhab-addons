@@ -27,7 +27,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @NonNullByDefault
-public record GeminiResponse(@Nullable List<GeminiCandidate> candidates, @Nullable GeminiUsageMetadata usageMetadata) {
+public record GeminiResponse(@Nullable List<GeminiCandidate> candidates, @Nullable GeminiPromptFeedback promptFeedback,
+        @Nullable GeminiUsageMetadata usageMetadata) {
 
     public @Nullable String getFirstText() {
         List<GeminiCandidate> candidatesList = candidates;

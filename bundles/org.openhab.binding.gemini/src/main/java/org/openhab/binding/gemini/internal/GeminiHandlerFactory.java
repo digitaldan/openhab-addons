@@ -18,12 +18,14 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerFactory;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -31,19 +33,28 @@ import org.osgi.service.component.annotations.Reference;
 /**
  * The {@link GeminiHandlerFactory} is responsible for creating things and thing
  * handlers.
+ * <p>
+ * The services of the interpreter are referenced here rather than by the interpreter, so that no Thing is created
+ * before they are available and every Thing gets its interpreter.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Pass the tool loop and translations to the handlers
  */
 @NonNullByDefault
 @Component(configurationPid = "binding.gemini", service = ThingHandlerFactory.class)
 public class GeminiHandlerFactory extends BaseThingHandlerFactory {
 
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES_UIDS = Set.of(THING_TYPE_ACCOUNT);
-    private HttpClientFactory httpClientFactory;
+    private final HttpClientFactory httpClientFactory;
+    private final ToolLoop toolLoop;
+    private final TranslationProvider i18nProvider;
 
     @Activate
-    public GeminiHandlerFactory(@Reference HttpClientFactory httpClientFactory) {
+    public GeminiHandlerFactory(@Reference HttpClientFactory httpClientFactory, @Reference ToolLoop toolLoop,
+            @Reference TranslationProvider i18nProvider) {
         this.httpClientFactory = httpClientFactory;
+        this.toolLoop = toolLoop;
+        this.i18nProvider = i18nProvider;
     }
 
     @Override
@@ -56,7 +67,7 @@ public class GeminiHandlerFactory extends BaseThingHandlerFactory {
         ThingTypeUID thingTypeUID = thing.getThingTypeUID();
 
         if (THING_TYPE_ACCOUNT.equals(thingTypeUID)) {
-            return new GeminiHandler(thing, httpClientFactory);
+            return new GeminiHandler(thing, httpClientFactory, toolLoop, i18nProvider);
         }
 
         return null;

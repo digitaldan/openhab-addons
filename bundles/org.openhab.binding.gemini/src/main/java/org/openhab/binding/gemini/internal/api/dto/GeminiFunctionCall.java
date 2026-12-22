@@ -27,5 +27,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @NonNullByDefault
-public record GeminiFunctionCall(@Nullable String name, @Nullable Map<String, Object> args, @Nullable String id) {
+public record GeminiFunctionCall(@Nullable String name, @Nullable Map<String, @Nullable Object> args,
+        @Nullable String id) {
 }
