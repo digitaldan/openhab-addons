@@ -231,7 +231,8 @@ public class ChatGPTChatModel implements ChatModel {
                         localized(translationProvider, ERROR_KEY_EMPTY_ANSWER, DEFAULT_ERROR_EMPTY_ANSWER, locale));
             }
         }
-        return new ModelReply(text, toolCalls, message.getReasoningContent());
+        String reasoningContent = message.getReasoningContent();
+        return new ModelReply(text, toolCalls, reasoningContent != null ? reasoningContent : message.getReasoning());
     }
 
     private List<ModelToolCall> toModelToolCalls(@Nullable List<ChatToolCalls> toolCalls, @Nullable String finishReason,

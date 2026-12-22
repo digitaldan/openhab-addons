@@ -253,6 +253,38 @@ public class ChatGPTChatModelTest {
     }
 
     @Test
+    public void testReturnsReasoningAsThinking() throws Exception {
+        reply("""
+                {"role": "assistant", "content": "It is on.", "reasoning": "The user asks about the lamp."}""", "stop");
+
+        ModelReply reply = model.send(HELLO);
+
+        assertEquals("The user asks about the lamp.", reply.thinking());
+    }
+
+    @Test
+    public void testPrefersReasoningContentOverReasoning() throws Exception {
+        reply("""
+                {"role": "assistant", "content": "It is on.", "reasoning_content": "From reasoning_content.",
+                "reasoning": "From reasoning."}""", "stop");
+
+        ModelReply reply = model.send(HELLO);
+
+        assertEquals("From reasoning_content.", reply.thinking());
+    }
+
+    @Test
+    public void testIgnoresReasoningThatIsNotText() throws Exception {
+        reply("""
+                {"role": "assistant", "content": "It is on.", "reasoning": {"summary": "The user asks."}}""", "stop");
+
+        ModelReply reply = model.send(HELLO);
+
+        assertEquals("It is on.", reply.text());
+        assertNull(reply.thinking());
+    }
+
+    @Test
     public void testReturnsReasoningContentWithToolCallsAsThinking() throws Exception {
         reply("""
                 {"role": "assistant", "content": null, "reasoning_content": "The lamp state is needed.",
@@ -293,6 +325,7 @@ public class ChatGPTChatModelTest {
         assertEquals(10, messages.size());
         for (JsonNode message : messages) {
             assertFalse(message.has("reasoning_content"), message.toString());
+            assertFalse(message.has("reasoning"), message.toString());
         }
     }
 

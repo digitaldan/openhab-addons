@@ -55,6 +55,10 @@ public class ChatMessage {
     @JsonProperty("reasoning_content")
     private String reasoningContent;
 
+    // sent by e.g. OpenRouter, Groq and vLLM; not typed, so a server sending another form doesn't fail the reply
+    @JsonProperty("reasoning")
+    private Object reasoning;
+
     public String getRole() {
         return role;
     }
@@ -77,6 +81,10 @@ public class ChatMessage {
 
     public String getReasoningContent() {
         return reasoningContent;
+    }
+
+    public String getReasoning() {
+        return reasoning instanceof String text ? text : null;
     }
 
     public void setRole(String role) {
