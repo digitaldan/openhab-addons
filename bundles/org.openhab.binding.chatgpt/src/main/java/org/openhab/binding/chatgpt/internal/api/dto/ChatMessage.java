@@ -98,4 +98,8 @@ public class ChatMessage {
     public void setName(String name) {
         this.name = name;
     }
+
+    public void setReasoningContent(String reasoningContent) {
+        this.reasoningContent = reasoningContent;
+    }
 }

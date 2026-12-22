@@ -45,6 +45,8 @@ import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.io.Content;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.binding.chatgpt.internal.ChatGPTConfiguration;
 import org.openhab.binding.chatgpt.internal.api.ChatGPTApiClient;
@@ -72,6 +74,23 @@ public class ChatGPTChatModelTest {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final ModelRequest HELLO = new ModelRequest("", List.of(new ModelMessage.User("Turn on the lamp")),
             List.of(), Locale.ENGLISH);
+    // as core builds it from the conversation history
+    private static final ModelRequest HISTORY_WITH_THINKING = new ModelRequest("", List.of( //
+            new ModelMessage.User("Are the lamps on?"), //
+            new ModelMessage.Assistant("Let me check.", "The user asks about the lamps."), //
+            new ModelMessage.ToolCalls(List.of(new ModelToolCall("call1", "get_state", arguments("Lamp"), null),
+                    new ModelToolCall("call2", "get_state", arguments("Desk_Lamp"), null))), //
+            new ModelMessage.ToolResult("call1", "get_state", "ON"), //
+            new ModelMessage.ToolResult("call2", "get_state", "ON"), //
+            new ModelMessage.Assistant("Both lamps are on.", "Both results are ON."), //
+            new ModelMessage.User("Turn them off"), //
+            new ModelMessage.ToolCalls(
+                    List.of(new ModelToolCall("call3", "set_state", arguments("Lamp"), null),
+                            new ModelToolCall("call4", "set_state", arguments("Desk_Lamp"), null)),
+                    "Two calls are needed."),
+            new ModelMessage.ToolResult("call3", "set_state", "Done"), //
+            new ModelMessage.ToolResult("call4", "set_state", "Done"), //
+            new ModelMessage.Assistant("Both lamps are off.", " ")), List.of(), Locale.ENGLISH);
 
     private final HttpClient httpClient = mock(HttpClient.class);
     private final Request request = mock(Request.class);
@@ -234,6 +253,50 @@ public class ChatGPTChatModelTest {
     }
 
     @Test
+    public void testReturnsReasoningContentWithToolCallsAsThinking() throws Exception {
+        reply("""
+                {"role": "assistant", "content": null, "reasoning_content": "The lamp state is needed.",
+                "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_state",
+                "arguments": "{}"}}]}""", "tool_calls");
+
+        ModelReply reply = model.send(HELLO);
+
+        assertEquals("The lamp state is needed.", reply.thinking());
+        assertNull(reply.toolCalls().getFirst().providerData());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "https://api.deepseek.com", "https://API.DeepSeek.com/v1" })
+    public void testSendsThinkingBackToDeepSeek(String baseUrl) throws Exception {
+        model(baseUrl).send(HISTORY_WITH_THINKING);
+
+        JsonNode messages = sentBody().get("messages");
+        assertEquals(10, messages.size());
+        assertMessage(messages.get(1), "assistant", "Let me check.");
+        assertEquals(2, messages.get(1).get("tool_calls").size());
+        assertEquals("The user asks about the lamps.", messages.get(1).get("reasoning_content").asString());
+        assertMessage(messages.get(4), "assistant", "Both lamps are on.");
+        assertEquals("Both results are ON.", messages.get(4).get("reasoning_content").asString());
+        assertFalse(messages.get(6).has("content"));
+        assertEquals(2, messages.get(6).get("tool_calls").size());
+        assertEquals("Two calls are needed.", messages.get(6).get("reasoning_content").asString());
+        // blank thinking is not sent
+        assertFalse(messages.get(9).has("reasoning_content"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://localhost:11434/v1" })
+    public void testSendsNoThinkingToOtherServers(String baseUrl) throws Exception {
+        model(baseUrl).send(HISTORY_WITH_THINKING);
+
+        JsonNode messages = sentBody().get("messages");
+        assertEquals(10, messages.size());
+        for (JsonNode message : messages) {
+            assertFalse(message.has("reasoning_content"), message.toString());
+        }
+    }
+
+    @Test
     public void testFailsWhenMaxTokensWereReached() {
         reply("""
                 {"role": "assistant", "content": null, "reasoning_content": "Thinking..."}""", "length");
@@ -374,6 +437,13 @@ public class ChatGPTChatModelTest {
         ArgumentCaptor<Request.Content> content = ArgumentCaptor.forClass(Request.Content.class);
         verify(request).body(content.capture());
         return JSON.readTree(Content.Source.asString(content.getValue(), StandardCharsets.UTF_8));
+    }
+
+    private ChatGPTChatModel model(String baseUrl) {
+        ChatGPTConfiguration config = new ChatGPTConfiguration();
+        config.baseUrl = baseUrl;
+        return new ChatGPTChatModel(new ChatGPTApiClient(httpClient, "test-api-key", baseUrl), config,
+                translationProvider);
     }
 
     private static Map<String, @Nullable Object> arguments(String item) {

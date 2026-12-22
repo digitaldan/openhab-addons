@@ -191,6 +191,7 @@ openHAB makes these calls and keeps the conversation, so it also decides:
 - the system prompt, which is configured in _Settings_ → _Voice_ and to which openHAB adds the Items and the location of the request.
 
 The model, temperature, topP, maximum output tokens, reasoning effort and maximum model turns are configured in the [Thing configuration](#thing-configuration).
+With DeepSeek (`https://api.deepseek.com`), the model's reasoning is sent back in later requests, as DeepSeek's API requires.
 
 For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
 

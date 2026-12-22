@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.chatgpt.internal.hli;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -69,6 +71,7 @@ public class ChatGPTChatModel implements ChatModel {
     private static final String TYPE_FUNCTION = "function";
     private static final String FINISH_REASON_LENGTH = "length";
     private static final String FINISH_REASON_CONTENT_FILTER = "content_filter";
+    private static final String DEEPSEEK_HOST = "api.deepseek.com";
     private static final ObjectMapper JSON = JsonMapper.builder().configureForJackson2().build();
     private static final TypeReference<Map<String, @Nullable Object>> ARGUMENTS_TYPE = new TypeReference<>() {
     };
@@ -78,12 +81,24 @@ public class ChatGPTChatModel implements ChatModel {
     private final ChatGPTApiClient client;
     private final ChatGPTConfiguration config;
     private final TranslationProvider translationProvider;
+    private final boolean sendsThinking;
 
     public ChatGPTChatModel(ChatGPTApiClient client, ChatGPTConfiguration config,
             TranslationProvider translationProvider) {
         this.client = client;
         this.config = config;
         this.translationProvider = translationProvider;
+        this.sendsThinking = isDeepSeek(config.baseUrl);
+    }
+
+    // DeepSeek's thinking mode rejects requests with tools unless the reasoning of earlier replies is sent back as
+    // reasoning_content. Other servers do not know the field, so they never get it.
+    private static boolean isDeepSeek(String baseUrl) {
+        try {
+            return DEEPSEEK_HOST.equalsIgnoreCase(new URI(baseUrl).getHost());
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     /**
@@ -109,7 +124,7 @@ public class ChatGPTChatModel implements ChatModel {
         return toReply(response, request.locale());
     }
 
-    private static List<ChatMessage> toChatMessages(ModelRequest request) {
+    private List<ChatMessage> toChatMessages(ModelRequest request) {
         List<ChatMessage> messages = new ArrayList<>();
         if (!request.systemPrompt().isEmpty()) {
             messages.add(chatMessage(ChatMessage.Role.SYSTEM, request.systemPrompt()));
@@ -117,9 +132,12 @@ public class ChatGPTChatModel implements ChatModel {
         for (ModelMessage message : request.messages()) {
             switch (message) {
                 case ModelMessage.User user -> messages.add(chatMessage(ChatMessage.Role.USER, user.text()));
-                case ModelMessage.Assistant assistant ->
-                    messages.add(chatMessage(ChatMessage.Role.ASSISTANT, assistant.text()));
-                case ModelMessage.ToolCalls calls -> addToolCalls(messages, calls.calls());
+                case ModelMessage.Assistant assistant -> {
+                    ChatMessage assistantMessage = chatMessage(ChatMessage.Role.ASSISTANT, assistant.text());
+                    addThinking(assistantMessage, assistant.thinking());
+                    messages.add(assistantMessage);
+                }
+                case ModelMessage.ToolCalls calls -> addToolCalls(messages, calls);
                 case ModelMessage.ToolResult result -> {
                     ChatMessage toolMessage = chatMessage(ChatMessage.Role.TOOL, result.content());
                     toolMessage.setToolCallId(result.callId());
@@ -132,16 +150,24 @@ public class ChatGPTChatModel implements ChatModel {
     }
 
     // Core sends the text of a reply with tool calls as its own message, the API expects both in one message.
-    private static void addToolCalls(List<ChatMessage> messages, List<ModelToolCall> calls) {
-        List<ChatToolCalls> toolCalls = calls.stream().map(ChatGPTChatModel::toChatToolCall).toList();
+    private void addToolCalls(List<ChatMessage> messages, ModelMessage.ToolCalls calls) {
+        List<ChatToolCalls> toolCalls = calls.calls().stream().map(ChatGPTChatModel::toChatToolCall).toList();
         ChatMessage last = messages.isEmpty() ? null : messages.getLast();
         if (last != null && ChatMessage.Role.ASSISTANT.value().equals(last.getRole()) && last.getToolCalls() == null) {
             last.setToolCalls(toolCalls);
+            addThinking(last, calls.thinking());
         } else {
             ChatMessage message = new ChatMessage();
             message.setRole(ChatMessage.Role.ASSISTANT.value());
             message.setToolCalls(toolCalls);
+            addThinking(message, calls.thinking());
             messages.add(message);
+        }
+    }
+
+    private void addThinking(ChatMessage message, @Nullable String thinking) {
+        if (sendsThinking && thinking != null && !thinking.isBlank()) {
+            message.setReasoningContent(thinking);
         }
     }
 
