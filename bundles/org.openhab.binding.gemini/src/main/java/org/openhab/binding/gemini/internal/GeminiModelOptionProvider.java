@@ -12,9 +12,6 @@
  */
 package org.openhab.binding.gemini.internal;
 
-import static org.openhab.binding.gemini.internal.GeminiBindingConstants.CHANNEL_TYPE_UID_CHAT;
-import static org.openhab.binding.gemini.internal.GeminiBindingConstants.THING_TYPE_ACCOUNT;
-
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,17 +22,21 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.config.core.ConfigOptionProvider;
 import org.openhab.core.config.core.ParameterOption;
+import org.openhab.core.thing.ChannelUID;
+import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.ServiceScope;
 
 /**
- * The {@link GeminiModelOptionProvider} provides the available models from Gemini as configuration options.
+ * The {@link GeminiModelOptionProvider} provides the available models from Gemini as configuration options of the
+ * Thing it belongs to and of its channels.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Only provide the models of its own Thing
  */
-@Component(scope = ServiceScope.PROTOTYPE, service = { GeminiModelOptionProvider.class, ConfigOptionProvider.class })
+@Component(scope = ServiceScope.PROTOTYPE, service = GeminiModelOptionProvider.class)
 @NonNullByDefault
 public class GeminiModelOptionProvider implements ThingHandlerService, ConfigOptionProvider {
     private @Nullable ThingHandler thingHandler;
@@ -53,24 +54,34 @@ public class GeminiModelOptionProvider implements ThingHandlerService, ConfigOpt
     @Override
     public @Nullable Collection<ParameterOption> getParameterOptions(URI uri, String param, @Nullable String context,
             @Nullable Locale locale) {
-        if (CHANNEL_TYPE_UID_CHAT.getAsString().equals(uri.getSchemeSpecificPart())
-                || THING_TYPE_ACCOUNT.getAsString().equals(uri.getSchemeSpecificPart())) {
-            if ("model".equals(param)) {
-                List<ParameterOption> options = new ArrayList<>();
-                if (thingHandler instanceof GeminiHandler geminiHandler) {
-                    geminiHandler.getModels().forEach(model -> {
-                        String name = model.name();
-                        if (name != null) {
-                            String cleanName = name.replace("models/", "");
-                            String displayName = model.displayName();
-                            String label = displayName != null ? displayName : cleanName;
-                            options.add(new ParameterOption(cleanName, label));
-                        }
-                    });
-                }
-                return options;
+        if (!"model".equals(param) || !(thingHandler instanceof GeminiHandler geminiHandler)
+                || !isOwnUri(uri, geminiHandler.getThing().getUID())) {
+            return null;
+        }
+        List<ParameterOption> options = new ArrayList<>();
+        geminiHandler.getModels().forEach(model -> {
+            String name = model.name();
+            if (name != null) {
+                String cleanName = name.replace("models/", "");
+                String displayName = model.displayName();
+                options.add(new ParameterOption(cleanName, displayName != null ? displayName : cleanName));
+            }
+        });
+        return options;
+    }
+
+    private static boolean isOwnUri(URI uri, ThingUID thingUID) {
+        String ssp = uri.getSchemeSpecificPart();
+        if ("thing".equals(uri.getScheme())) {
+            return thingUID.getAsString().equals(ssp);
+        }
+        if ("channel".equals(uri.getScheme())) {
+            try {
+                return new ChannelUID(ssp).getThingUID().equals(thingUID);
+            } catch (IllegalArgumentException e) {
+                return false;
             }
         }
-        return null;
+        return false;
     }
 }
