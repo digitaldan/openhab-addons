@@ -29,6 +29,7 @@ import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.interpreter.llm.ChatModelException;
 import org.openhab.core.voice.text.interpreter.llm.ModelMessage;
 import org.openhab.core.voice.text.interpreter.llm.ModelReply;
@@ -126,7 +127,8 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
     }
 
     @Override
-    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         ChatGPTHandler handler = this.handler;
         ChatGPTApiClient client = handler != null ? handler.getApiClient() : null;
         ChatGPTConfiguration config = handler != null ? handler.getConfigAs() : null;

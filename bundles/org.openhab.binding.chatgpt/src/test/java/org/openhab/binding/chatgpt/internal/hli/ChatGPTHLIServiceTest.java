@@ -43,6 +43,7 @@ import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.interpreter.llm.ChatModel;
 import org.openhab.core.voice.text.interpreter.llm.ModelMessage;
@@ -130,9 +131,9 @@ public class ChatGPTHLIServiceTest {
         service.setThingHandler(handler(client, config));
 
         InterpreterContext context = new InterpreterContext(mock(Conversation.class), List.of(), null, null);
-        when(toolLoop.run(any(), any(), any(), anyInt())).thenReturn("Done");
+        when(toolLoop.run(any(), any(), any(), anyInt())).thenReturn(InterpreterReply.question("Which lamp?"));
 
-        assertEquals("Done", service.interpret(Locale.ENGLISH, context));
+        assertEquals(InterpreterReply.question("Which lamp?"), service.interpret(Locale.ENGLISH, context));
 
         ArgumentCaptor<ChatModel> modelCaptor = ArgumentCaptor.forClass(ChatModel.class);
         verify(toolLoop).run(modelCaptor.capture(), same(context), eq(Locale.ENGLISH), eq(3));
