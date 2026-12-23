@@ -49,6 +49,7 @@ import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.interpreter.llm.ChatModelException;
 import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
@@ -122,11 +123,11 @@ public class GeminiHLIServiceTest {
     public void interpretHandsTheConversationToTheToolLoop() throws Exception {
         config.maxModelTurns = 7;
         InterpreterContext context = new InterpreterContext(typedMock(Conversation.class), List.of(), null, null);
-        when(toolLoop.run(any(), any(), any(), anyInt())).thenReturn("The lamp is on.");
+        when(toolLoop.run(any(), any(), any(), anyInt())).thenReturn(InterpreterReply.question("Which lamp?"));
 
-        String answer = service(handler).interpret(Locale.ENGLISH, context);
+        InterpreterReply reply = service(handler).interpret(Locale.ENGLISH, context);
 
-        assertEquals("The lamp is on.", answer);
+        assertEquals(InterpreterReply.question("Which lamp?"), reply);
         verify(toolLoop).run(any(GeminiChatModel.class), same(context), eq(Locale.ENGLISH), eq(7));
     }
 

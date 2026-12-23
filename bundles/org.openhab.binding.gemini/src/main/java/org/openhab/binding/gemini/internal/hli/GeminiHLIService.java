@@ -32,6 +32,7 @@ import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.interpreter.llm.ChatModelException;
 import org.openhab.core.voice.text.interpreter.llm.ModelMessage;
 import org.openhab.core.voice.text.interpreter.llm.ModelReply;
@@ -128,7 +129,8 @@ public class GeminiHLIService implements ThingHandlerService, HumanLanguageInter
     }
 
     @Override
-    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         GeminiHandler geminiHandler = handler;
         GeminiConfiguration config = geminiHandler != null ? geminiHandler.getGeminiConfiguration() : null;
         GeminiChatModel model = chatModel(geminiHandler, config, locale);
