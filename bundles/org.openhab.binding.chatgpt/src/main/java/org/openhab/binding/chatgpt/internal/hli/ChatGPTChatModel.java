@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -59,6 +60,8 @@ import tools.jackson.databind.json.JsonMapper;
 @NonNullByDefault
 public class ChatGPTChatModel implements ChatModel {
 
+    static final String ERROR_KEY_MISSING_CONFIG = "hli.error.missing-configuration";
+    static final String DEFAULT_ERROR_MISSING_CONFIG = "Cannot interpret due to missing configuration.";
     private static final String ERROR_KEY_TECHNICAL_PROBLEM = "hli.error.technical-problem";
     private static final String DEFAULT_ERROR_TECHNICAL_PROBLEM = "Cannot interpret due to a technical problem.";
     private static final String ERROR_KEY_MAX_TOKENS = "hli.error.max-tokens";
@@ -79,13 +82,22 @@ public class ChatGPTChatModel implements ChatModel {
 
     private final Logger logger = LoggerFactory.getLogger(ChatGPTChatModel.class);
     private final ChatGPTApiClient client;
+    private final Supplier<@Nullable ChatGPTApiClient> currentClient;
     private final ChatGPTConfiguration config;
     private final TranslationProvider translationProvider;
     private final boolean sendsThinking;
 
-    public ChatGPTChatModel(ChatGPTApiClient client, ChatGPTConfiguration config,
-            TranslationProvider translationProvider) {
+    /**
+     * @param client the client to send the requests with
+     * @param currentClient returns the client the Thing uses now, or {@code null} if it has none; requests are only
+     *            sent while this is still {@code client}
+     * @param config the configuration of the Thing
+     * @param translationProvider the provider of the localized error texts
+     */
+    public ChatGPTChatModel(ChatGPTApiClient client, Supplier<@Nullable ChatGPTApiClient> currentClient,
+            ChatGPTConfiguration config, TranslationProvider translationProvider) {
         this.client = client;
+        this.currentClient = currentClient;
         this.config = config;
         this.translationProvider = translationProvider;
         this.sendsThinking = isDeepSeek(config.baseUrl);
@@ -111,6 +123,12 @@ public class ChatGPTChatModel implements ChatModel {
 
     @Override
     public ModelReply send(ModelRequest request) throws ChatModelException {
+        // A conversation that is still running must not go on with a client the Thing has given up.
+        if (!client.equals(currentClient.get())) {
+            logger.debug("The Thing is no longer configured for this conversation");
+            throw new ChatModelException(localized(translationProvider, ERROR_KEY_MISSING_CONFIG,
+                    DEFAULT_ERROR_MISSING_CONFIG, request.locale()));
+        }
         List<ChatTools> tools = request.tools().stream().map(ChatGPTChatModel::toChatTool).toList();
         ChatResponse response;
         try {

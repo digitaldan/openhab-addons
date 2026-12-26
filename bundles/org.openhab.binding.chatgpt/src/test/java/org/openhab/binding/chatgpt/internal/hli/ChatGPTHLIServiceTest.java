@@ -46,6 +46,7 @@ import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.interpreter.llm.ChatModel;
+import org.openhab.core.voice.text.interpreter.llm.ChatModelException;
 import org.openhab.core.voice.text.interpreter.llm.ModelMessage;
 import org.openhab.core.voice.text.interpreter.llm.ModelRequest;
 import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
@@ -144,6 +145,37 @@ public class ChatGPTHLIServiceTest {
                 .thenReturn(response("Hello"));
         model.send(new ModelRequest("", List.of(new ModelMessage.User("Hi")), List.of(), Locale.ENGLISH));
         verify(client).sendPrompt(eq("test-model"), anyList(), any(), any(), any(), anyList(), anyString(), any());
+    }
+
+    @Test
+    public void testInterpretUsesDefaultForInvalidMaxModelTurns() throws Exception {
+        ChatGPTConfiguration config = new ChatGPTConfiguration();
+        config.maxModelTurns = 0;
+        ChatGPTHLIService service = new ChatGPTHLIService();
+        service.setThingHandler(handler(mock(ChatGPTApiClient.class), config));
+        InterpreterContext context = new InterpreterContext(mock(Conversation.class), List.of(), null, null);
+
+        service.interpret(Locale.ENGLISH, context);
+
+        verify(toolLoop).run(any(), same(context), eq(Locale.ENGLISH), eq(10));
+    }
+
+    @Test
+    public void testModelSendsNothingAfterTheThingLostItsClient() throws Exception {
+        ChatGPTApiClient client = mock(ChatGPTApiClient.class);
+        ChatGPTHandler handler = handler(client, new ChatGPTConfiguration());
+        ChatGPTHLIService service = new ChatGPTHLIService();
+        service.setThingHandler(handler);
+        service.interpret(Locale.ENGLISH, new InterpreterContext(mock(Conversation.class), List.of(), null, null));
+        ArgumentCaptor<ChatModel> modelCaptor = ArgumentCaptor.forClass(ChatModel.class);
+        verify(toolLoop).run(modelCaptor.capture(), any(), any(), anyInt());
+
+        when(handler.getApiClient()).thenReturn(null);
+
+        ChatModelException e = assertThrows(ChatModelException.class, () -> modelCaptor.getValue()
+                .send(new ModelRequest("", List.of(new ModelMessage.User("Hi")), List.of(), Locale.ENGLISH)));
+        assertEquals("Cannot interpret due to missing configuration.", e.getMessage());
+        verifyNoInteractions(client);
     }
 
     @Test

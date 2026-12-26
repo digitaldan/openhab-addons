@@ -56,7 +56,7 @@ public class ChatGPTHandler extends BaseThingHandler {
     private final TranslationProvider translationProvider;
     private final ToolLoop toolLoop;
     private @Nullable ChatGPTConfiguration config;
-    private @Nullable ChatGPTApiClient apiClient;
+    private volatile @Nullable ChatGPTApiClient apiClient;
     private List<String> models = List.of();
 
     public ChatGPTHandler(Thing thing, HttpClient httpClient, TranslationProvider translationProvider,
@@ -194,6 +194,9 @@ public class ChatGPTHandler extends BaseThingHandler {
 
     @Override
     public void initialize() {
+        // an invalid configuration must not leave the client of the previous one in use
+        apiClient = null;
+
         final ChatGPTConfiguration c = getConfigAs(ChatGPTConfiguration.class);
         this.config = c;
 
@@ -239,6 +242,12 @@ public class ChatGPTHandler extends BaseThingHandler {
                 logger.debug("Fetching models failed: {}", e.getMessage(), e);
             }
         });
+    }
+
+    @Override
+    public void dispose() {
+        apiClient = null;
+        super.dispose();
     }
 
     /**

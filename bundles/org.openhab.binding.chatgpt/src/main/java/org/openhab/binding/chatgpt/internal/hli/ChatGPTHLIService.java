@@ -12,6 +12,7 @@
  */
 package org.openhab.binding.chatgpt.internal.hli;
 
+import static org.openhab.binding.chatgpt.internal.ChatGPTBindingConstants.DEFAULT_MAX_MODEL_TURNS;
 import static org.openhab.binding.chatgpt.internal.ChatGPTBindingConstants.DEFAULT_SYSTEM_MESSAGE;
 
 import java.util.List;
@@ -51,9 +52,6 @@ import org.slf4j.LoggerFactory;
 public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInterpreter {
     private static final String HLI_SERVICE_ID = "chatgpt";
     private static final String HLI_SERVICE_LABEL = "ChatGPT Interpreter";
-
-    private static final String ERROR_KEY_MISSING_CONFIG = "hli.error.missing-configuration";
-    private static final String DEFAULT_ERROR_MISSING_CONFIG = "Cannot interpret due to missing configuration.";
 
     private final Logger logger = LoggerFactory.getLogger(ChatGPTHLIService.class);
 
@@ -116,7 +114,8 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
         if (handler == null || client == null || config == null) {
             throw missingConfiguration(handler, locale);
         }
-        ChatGPTChatModel model = new ChatGPTChatModel(client, config, handler.getTranslationProvider());
+        ChatGPTChatModel model = new ChatGPTChatModel(client, handler::getApiClient, config,
+                handler.getTranslationProvider());
         try {
             ModelReply reply = model.send(
                     new ModelRequest(DEFAULT_SYSTEM_MESSAGE, List.of(new ModelMessage.User(text)), List.of(), locale));
@@ -135,14 +134,17 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
         if (handler == null || client == null || config == null) {
             throw missingConfiguration(handler, locale);
         }
-        ChatGPTChatModel model = new ChatGPTChatModel(client, config, handler.getTranslationProvider());
-        return handler.getToolLoop().run(model, interpreterContext, locale, config.maxModelTurns);
+        ChatGPTChatModel model = new ChatGPTChatModel(client, handler::getApiClient, config,
+                handler.getTranslationProvider());
+        int maxRounds = config.maxModelTurns > 0 ? config.maxModelTurns : DEFAULT_MAX_MODEL_TURNS;
+        return handler.getToolLoop().run(model, interpreterContext, locale, maxRounds);
     }
 
     private InterpretationException missingConfiguration(@Nullable ChatGPTHandler handler, Locale locale) {
         logger.debug("Cannot interpret, as the Thing is not initialized");
-        return new InterpretationException(handler == null ? DEFAULT_ERROR_MISSING_CONFIG
-                : ChatGPTChatModel.localized(handler.getTranslationProvider(), ERROR_KEY_MISSING_CONFIG,
-                        DEFAULT_ERROR_MISSING_CONFIG, locale));
+        return new InterpretationException(handler == null ? ChatGPTChatModel.DEFAULT_ERROR_MISSING_CONFIG
+                : ChatGPTChatModel.localized(handler.getTranslationProvider(),
+                        ChatGPTChatModel.ERROR_KEY_MISSING_CONFIG, ChatGPTChatModel.DEFAULT_ERROR_MISSING_CONFIG,
+                        locale));
     }
 }

@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -110,8 +111,7 @@ public class ChatGPTChatModelTest {
         reply("""
                 {"role": "assistant", "content": "Done."}""", "stop");
 
-        model = new ChatGPTChatModel(new ChatGPTApiClient(httpClient, "test-api-key", "https://api.openai.com/v1"),
-                new ChatGPTConfiguration(), translationProvider);
+        model = model("https://api.openai.com/v1");
     }
 
     @Test
@@ -402,6 +402,30 @@ public class ChatGPTChatModelTest {
     }
 
     @Test
+    public void testSendsNothingWhenTheThingHasNoClient() {
+        ChatGPTApiClient client = new ChatGPTApiClient(httpClient, "test-api-key", "https://api.openai.com/v1");
+        ChatGPTChatModel model = new ChatGPTChatModel(client, () -> null, new ChatGPTConfiguration(),
+                translationProvider);
+
+        ChatModelException e = assertThrows(ChatModelException.class, () -> model.send(HELLO));
+
+        assertEquals("Cannot interpret due to missing configuration.", e.getMessage());
+        verifyNoInteractions(httpClient);
+    }
+
+    @Test
+    public void testSendsNothingWhenTheThingHasAnotherClient() {
+        ChatGPTApiClient client = new ChatGPTApiClient(httpClient, "test-api-key", "https://api.openai.com/v1");
+        ChatGPTApiClient newClient = new ChatGPTApiClient(httpClient, "new-api-key", "https://api.openai.com/v1");
+        ChatGPTChatModel model = new ChatGPTChatModel(client, () -> newClient, new ChatGPTConfiguration(),
+                translationProvider);
+
+        assertThrows(ChatModelException.class, () -> model.send(HELLO));
+
+        verifyNoInteractions(httpClient);
+    }
+
+    @Test
     public void testMapsHttpErrors() {
         when(response.getStatus()).thenReturn(HttpStatus.INTERNAL_SERVER_ERROR_500);
         when(response.getContentAsString()).thenReturn("{\"error\": {\"message\": \"Server error\"}}");
@@ -511,8 +535,8 @@ public class ChatGPTChatModelTest {
     private ChatGPTChatModel model(String baseUrl) {
         ChatGPTConfiguration config = new ChatGPTConfiguration();
         config.baseUrl = baseUrl;
-        return new ChatGPTChatModel(new ChatGPTApiClient(httpClient, "test-api-key", baseUrl), config,
-                translationProvider);
+        ChatGPTApiClient client = new ChatGPTApiClient(httpClient, "test-api-key", baseUrl);
+        return new ChatGPTChatModel(client, () -> client, config, translationProvider);
     }
 
     private static Map<String, @Nullable Object> arguments(String item) {
