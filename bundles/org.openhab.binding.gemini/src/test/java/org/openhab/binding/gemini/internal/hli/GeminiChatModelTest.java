@@ -315,14 +315,6 @@ public class GeminiChatModelTest {
     }
 
     @Test
-    public void truncatedTextIsStillAnswer() throws Exception {
-        respond(HttpStatus.OK_200, """
-                {"candidates":[{"content":{"parts":[{"text":"The lamps are"}]},"finishReason":"MAX_TOKENS"}]}""");
-
-        assertEquals("The lamps are", model.send(request("", List.of(new ModelMessage.User("Hi")))).text());
-    }
-
-    @Test
     public void repliesWithoutUsableContentFailWithLocalizedMessage() throws Exception {
         Map<String, String> cases = new LinkedHashMap<>();
         cases.put("{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}", "hli.error.blocked");
@@ -333,7 +325,18 @@ public class GeminiChatModelTest {
         cases.put("{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}", "hli.error.truncated");
         cases.put("{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"args\":{}}}]},"
                 + "\"finishReason\":\"MAX_TOKENS\"}]}", "hli.error.truncated");
+        cases.put("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"The lamps are\"}]},"
+                + "\"finishReason\":\"MAX_TOKENS\"}]}", "hli.error.truncated");
+        cases.put("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Turning on the lamp.\"},"
+                + "{\"functionCall\":{\"name\":\"item-command\",\"args\":{\"item\":\"Lamp1\"}}}]},"
+                + "\"finishReason\":\"MAX_TOKENS\"}]}", "hli.error.truncated");
         cases.put("{\"candidates\":[{\"finishReason\":\"CONTINUATION\"}]}", "hli.error.truncated");
+        cases.put(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"item-command\","
+                        + "\"args\":{\"item\":\"Lamp1\"}}}]},\"finishReason\":\"CONTINUATION\"}]}",
+                "hli.error.truncated");
+        cases.put("{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"item-command\","
+                + "\"args\":{\"item\":\"Lamp1\"}}}]},\"finishReason\":\"SAFETY\"}]}", "hli.error.blocked");
         cases.put("{\"candidates\":[{\"finishReason\":\"ESCALATION\"}]}", "hli.error.blocked");
         cases.put("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]},\"finishReason\":\"LANGUAGE\"}]}",
                 "hli.error.language");

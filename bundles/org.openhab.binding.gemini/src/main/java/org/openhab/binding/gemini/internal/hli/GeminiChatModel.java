@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -82,7 +81,6 @@ public class GeminiChatModel implements ChatModel {
     private static final String ROLE_MODEL = "model";
     private static final String RESULT = "result";
     private static final String FINISH_MISSING_SIGNATURE = "MISSING_THOUGHT_SIGNATURE";
-    private static final Set<String> FINISH_TRUNCATED = Set.of("MAX_TOKENS", "CONTINUATION");
     // Finish reasons after which the content of the reply must not be used
     private static final Map<String, GeminiMessage> FINISH_FAILURES = Map.ofEntries(
             Map.entry("SAFETY", GeminiMessage.BLOCKED), Map.entry("RECITATION", GeminiMessage.BLOCKED),
@@ -90,7 +88,8 @@ public class GeminiChatModel implements ChatModel {
             Map.entry("SPII", GeminiMessage.BLOCKED), Map.entry("IMAGE_SAFETY", GeminiMessage.BLOCKED),
             Map.entry("IMAGE_PROHIBITED_CONTENT", GeminiMessage.BLOCKED),
             Map.entry("IMAGE_RECITATION", GeminiMessage.BLOCKED), Map.entry("ESCALATION", GeminiMessage.BLOCKED),
-            Map.entry("LANGUAGE", GeminiMessage.LANGUAGE),
+            Map.entry("LANGUAGE", GeminiMessage.LANGUAGE), Map.entry("MAX_TOKENS", GeminiMessage.TRUNCATED),
+            Map.entry("CONTINUATION", GeminiMessage.TRUNCATED),
             Map.entry("PUP_LIMITED_DISABLED", GeminiMessage.ACCOUNT_LIMITED),
             Map.entry("MALFORMED_FUNCTION_CALL", GeminiMessage.INVALID_TOOL_CALL),
             Map.entry("UNEXPECTED_TOOL_CALL", GeminiMessage.INVALID_TOOL_CALL),
@@ -275,7 +274,6 @@ public class GeminiChatModel implements ChatModel {
             throw new ChatModelException(text(failure, locale));
         }
 
-        boolean truncated = finishReason != null && FINISH_TRUNCATED.contains(finishReason);
         StringBuilder text = new StringBuilder();
         StringBuilder thinking = new StringBuilder();
         List<ModelToolCall> calls = new ArrayList<>();
@@ -288,9 +286,7 @@ public class GeminiChatModel implements ChatModel {
                 String name = functionCall.name();
                 if (name == null || name.isBlank()) {
                     logger.debug("Gemini made a function call without a name, finish reason: {}", finishReason);
-                    // a call cut off at the token limit is not a model error, so say what to change
-                    throw new ChatModelException(
-                            text(truncated ? GeminiMessage.TRUNCATED : GeminiMessage.INVALID_TOOL_CALL, locale));
+                    throw new ChatModelException(text(GeminiMessage.INVALID_TOOL_CALL, locale));
                 }
                 calls.add(toModelToolCall(name, functionCall, part.thoughtSignature(), locale));
             } else if (partText != null) {
@@ -300,7 +296,7 @@ public class GeminiChatModel implements ChatModel {
 
         if (calls.isEmpty() && text.toString().isBlank()) {
             logger.debug("Gemini returned no answer, finish reason: {}", finishReason);
-            throw new ChatModelException(text(truncated ? GeminiMessage.TRUNCATED : GeminiMessage.NO_ANSWER, locale));
+            throw new ChatModelException(text(GeminiMessage.NO_ANSWER, locale));
         }
         return new ModelReply(text.isEmpty() ? null : text.toString(), calls,
                 thinking.isEmpty() ? null : thinking.toString());
