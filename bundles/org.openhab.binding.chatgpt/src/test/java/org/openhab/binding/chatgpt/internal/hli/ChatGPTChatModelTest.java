@@ -460,6 +460,42 @@ public class ChatGPTChatModelTest {
         assertEquals("Cannot answer, as the maximum number of tokens was reached.", e.getMessage());
     }
 
+    @Test
+    public void testFailsWhenMaxTokensWereReachedBeforeTheArguments() {
+        reply("""
+                {"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function",
+                "function": {"name": "open_garage", "arguments": ""}}]}""", "length");
+
+        ChatModelException e = assertThrows(ChatModelException.class, () -> model.send(HELLO));
+
+        assertEquals("Cannot answer, as the maximum number of tokens was reached.", e.getMessage());
+    }
+
+    @Test
+    public void testFailsWhenMaxTokensWereReachedAfterACompleteToolCall() {
+        reply("""
+                {"role": "assistant", "content": "Turning it on.", "tool_calls": [
+                {"id": "call_1", "type": "function",
+                "function": {"name": "set_state", "arguments": "{\\"item\\": \\"Lamp\\", \\"state\\": \\"ON\\"}"}},
+                {"id": "call_2", "type": "function", "function": {"name": "set_state"}}]}""", "length");
+
+        ChatModelException e = assertThrows(ChatModelException.class, () -> model.send(HELLO));
+
+        assertEquals("Cannot answer, as the maximum number of tokens was reached.", e.getMessage());
+    }
+
+    @Test
+    public void testFailsWhenContentFilterBlockedAReplyWithToolCalls() {
+        reply("""
+                {"role": "assistant", "content": "Here is how to", "tool_calls": [{"id": "call_1", "type": "function",
+                "function": {"name": "set_state", "arguments": "{\\"item\\": \\"Lamp\\", \\"state\\": \\"ON\\"}"}}]}""",
+                "content_filter");
+
+        ChatModelException e = assertThrows(ChatModelException.class, () -> model.send(HELLO));
+
+        assertEquals("Cannot answer, as the answer was blocked by the content filter.", e.getMessage());
+    }
+
     private void reply(String message, String finishReason) {
         when(response.getContentAsString()).thenReturn("""
                 {"id": "chatcmpl-1", "object": "chat.completion", "choices": [

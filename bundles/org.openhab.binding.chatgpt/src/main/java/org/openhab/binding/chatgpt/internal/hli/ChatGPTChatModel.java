@@ -212,31 +212,30 @@ public class ChatGPTChatModel implements ChatModel {
 
         String text = message.getContent();
         String finishReason = choice.getFinishReason();
+        // a partial answer could mislead the user and a tool call may be incomplete, so nothing of the reply is used
+        if (FINISH_REASON_LENGTH.equals(finishReason)) {
+            logger.debug("The answer reached the maximum number of tokens");
+            throw new ChatModelException(
+                    localized(translationProvider, ERROR_KEY_MAX_TOKENS, DEFAULT_ERROR_MAX_TOKENS, locale));
+        } else if (FINISH_REASON_CONTENT_FILTER.equals(finishReason)) {
+            logger.debug("The answer was blocked by the content filter");
+            throw new ChatModelException(
+                    localized(translationProvider, ERROR_KEY_CONTENT_FILTER, DEFAULT_ERROR_CONTENT_FILTER, locale));
+        }
         // Some compatible servers end with finish reason "stop" instead of "tool_calls", so calls are taken whenever
         // present.
-        List<ModelToolCall> toolCalls = toModelToolCalls(message.getToolCalls(), finishReason, locale);
-        if (toolCalls.isEmpty()) {
-            // a partial answer could mislead the user, so it is not given
-            if (FINISH_REASON_LENGTH.equals(finishReason)) {
-                logger.debug("The answer reached the maximum number of tokens");
-                throw new ChatModelException(
-                        localized(translationProvider, ERROR_KEY_MAX_TOKENS, DEFAULT_ERROR_MAX_TOKENS, locale));
-            } else if (FINISH_REASON_CONTENT_FILTER.equals(finishReason)) {
-                logger.debug("The answer was blocked by the content filter");
-                throw new ChatModelException(
-                        localized(translationProvider, ERROR_KEY_CONTENT_FILTER, DEFAULT_ERROR_CONTENT_FILTER, locale));
-            } else if (text == null || text.isBlank()) {
-                logger.debug("The response contains no answer, finish reason: {}", finishReason);
-                throw new ChatModelException(
-                        localized(translationProvider, ERROR_KEY_EMPTY_ANSWER, DEFAULT_ERROR_EMPTY_ANSWER, locale));
-            }
+        List<ModelToolCall> toolCalls = toModelToolCalls(message.getToolCalls(), locale);
+        if (toolCalls.isEmpty() && (text == null || text.isBlank())) {
+            logger.debug("The response contains no answer, finish reason: {}", finishReason);
+            throw new ChatModelException(
+                    localized(translationProvider, ERROR_KEY_EMPTY_ANSWER, DEFAULT_ERROR_EMPTY_ANSWER, locale));
         }
         String reasoningContent = message.getReasoningContent();
         return new ModelReply(text, toolCalls, reasoningContent != null ? reasoningContent : message.getReasoning());
     }
 
-    private List<ModelToolCall> toModelToolCalls(@Nullable List<ChatToolCalls> toolCalls, @Nullable String finishReason,
-            Locale locale) throws ChatModelException {
+    private List<ModelToolCall> toModelToolCalls(@Nullable List<ChatToolCalls> toolCalls, Locale locale)
+            throws ChatModelException {
         if (toolCalls == null) {
             return List.of();
         }
@@ -251,14 +250,14 @@ public class ChatGPTChatModel implements ChatModel {
             }
             String id = toolCall.getId();
             calls.add(new ModelToolCall(id == null || id.isBlank() ? newCallId() : id, name,
-                    parseArguments(function.getArguments(), finishReason, locale), null));
+                    parseArguments(function.getArguments(), locale), null));
         }
         return calls;
     }
 
     // A call is not made without the arguments the model meant, as that could do the wrong thing.
-    private Map<String, @Nullable Object> parseArguments(@Nullable String arguments, @Nullable String finishReason,
-            Locale locale) throws ChatModelException {
+    private Map<String, @Nullable Object> parseArguments(@Nullable String arguments, Locale locale)
+            throws ChatModelException {
         if (arguments == null || arguments.isBlank()) {
             return new HashMap<>();
         }
@@ -266,13 +265,9 @@ public class ChatGPTChatModel implements ChatModel {
             // readValue returns null for the JSON null, although it is not annotated so
             return Objects.requireNonNullElseGet(JSON.readValue(arguments, ARGUMENTS_TYPE), HashMap::new);
         } catch (JacksonException e) {
-            logger.debug("The tool call arguments are not a JSON object, finish reason {}: {}", finishReason,
-                    e.getMessage());
-            String message = FINISH_REASON_LENGTH.equals(finishReason)
-                    ? localized(translationProvider, ERROR_KEY_MAX_TOKENS, DEFAULT_ERROR_MAX_TOKENS, locale)
-                    : localized(translationProvider, ERROR_KEY_TECHNICAL_PROBLEM, DEFAULT_ERROR_TECHNICAL_PROBLEM,
-                            locale);
-            throw new ChatModelException(message, e);
+            logger.debug("The tool call arguments are not a JSON object: {}", e.getMessage());
+            throw new ChatModelException(localized(translationProvider, ERROR_KEY_TECHNICAL_PROBLEM,
+                    DEFAULT_ERROR_TECHNICAL_PROBLEM, locale), e);
         }
     }
 
