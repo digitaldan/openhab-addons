@@ -75,6 +75,7 @@
                 <feature>openhab-binding-modbus</feature>
                 <feature>openhab-binding-mqtt</feature>
                 <feature>openhab-binding-unifi</feature>
+                <feature>openhab-misc-mcpclient</feature>
               </features>
             </configuration>
           </execution>
