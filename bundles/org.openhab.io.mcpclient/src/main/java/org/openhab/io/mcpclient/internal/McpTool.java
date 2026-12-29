@@ -24,7 +24,6 @@ import java.util.stream.Stream;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -76,7 +75,6 @@ class McpTool implements Tool {
     private final String description;
     private final List<ToolInput> inputs;
     private final ToolEffect effect;
-    private final boolean shared;
     private final Set<String> tags;
 
     /**
@@ -95,7 +93,6 @@ class McpTool implements Tool {
         this.inputs = ToolSchemas.fromJsonSchema(definition.inputSchema());
         McpServerConfig config = connection.getConfig();
         this.effect = config.alwaysConfirm() ? ToolEffect.RISKY : effect(definition.annotations());
-        this.shared = config.shared();
         this.tags = Set.of(TAG, SERVER_TAG_PREFIX + connection.getId());
     }
 
@@ -148,8 +145,8 @@ class McpTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return shared ? ToolAccess.LIMITED : ToolAccess.FULL;
+    public @Nullable String getGroup() {
+        return McpToolGroupProvider.uid(connection.getId());
     }
 
     @Override

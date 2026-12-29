@@ -448,8 +448,7 @@ public class McpServerConnectionTest extends JavaTest {
     }
 
     private McpServerConnection connect() {
-        McpServerConfig config = new McpServerConfig("test", URI.create(server.url()), true, false, false, null, null,
-                null);
+        McpServerConfig config = new McpServerConfig("test", URI.create(server.url()), true, false, null, null, null);
         McpServerConnection connection = new McpServerConnection(config, null, listener, scheduler, httpExecutor,
                 Duration.ofMinutes(1), Duration.ofMillis(RETRY_DELAY), Duration.ofMillis(REFRESH_INTERVAL));
         this.connection = connection;

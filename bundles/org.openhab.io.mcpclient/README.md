@@ -31,8 +31,8 @@ openHAB uses the first of these that applies:
 
 ## Who Can Use the Tools
 
-The tools of a new server can only be used by administrators, and only while full access for administrators is turned on under **Settings → Assistant Access**.
-Turn on **Shared** for a server to let everyone who can use the assistants use its tools.
+Only administrators can use the tools of a new server.
+You can change this on the page of the server or under **Settings → Assistant Access**: nobody, everyone, users who are logged in, or only administrators.
 
 The text a server sends, such as the descriptions and results of its tools, is passed to the language model.
 Only add servers you trust.

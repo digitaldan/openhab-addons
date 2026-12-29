@@ -25,7 +25,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class McpServerUpdateDTO {
     public String url;
     public boolean enabled;
-    public boolean shared;
+    @Schema(allowableValues = { "OFF", "EVERYONE", "USERS",
+            "ADMINISTRATORS" }, description = "who can use the tools of the server; when missing, a new server gets the default and an existing one keeps its access unless the scheme, host or port of the URL changes")
+    public String access;
     public boolean alwaysConfirm;
     public String clientId;
     @Schema(description = "null keeps the stored token unless the scheme, host or port of the URL changes, an empty string removes it")

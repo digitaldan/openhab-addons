@@ -12,6 +12,7 @@
  */
 package org.openhab.io.mcpclient.internal;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -20,6 +21,7 @@ import org.openhab.core.auth.Role;
 import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.io.mcpclient.internal.McpClientService.ServerInfo;
 import org.openhab.io.mcpclient.internal.McpClientService.ServerUpdate;
 import org.openhab.io.mcpclient.internal.dto.McpLoginCallbackDTO;
@@ -122,7 +124,7 @@ public class McpServerResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "The URL is missing.");
         }
         try {
-            ServerInfo server = service.putServer(id, new ServerUpdate(url, update.enabled, update.shared,
+            ServerInfo server = service.putServer(id, new ServerUpdate(url, update.enabled, parseAccess(update.access),
                     update.alwaysConfirm, update.clientId, update.token, update.clientSecret));
             return Response.ok(toDTO(server)).build();
         } catch (IllegalArgumentException e) {
@@ -199,13 +201,25 @@ public class McpServerResource implements RESTResource {
         return JSONResponse.createErrorResponse(Status.NOT_FOUND, "There is no MCP server with the id " + id + ".");
     }
 
+    private static @Nullable ToolAccess parseAccess(@Nullable String access) {
+        if (access == null) {
+            return null;
+        }
+        try {
+            return ToolAccess.valueOf(access);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "The access must be one of " + Arrays.toString(ToolAccess.values()) + ".", e);
+        }
+    }
+
     private static McpServerDTO toDTO(ServerInfo server) {
         McpServerConfig config = server.config();
         McpServerDTO dto = new McpServerDTO();
         dto.id = config.id();
         dto.url = config.url().toString();
         dto.enabled = config.enabled();
-        dto.shared = config.shared();
+        dto.access = server.access().name();
         dto.alwaysConfirm = config.alwaysConfirm();
         dto.clientId = config.clientId();
         dto.tokenSet = config.token() != null;

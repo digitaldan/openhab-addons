@@ -25,7 +25,9 @@ public class McpServerDTO {
     public String id;
     public String url;
     public boolean enabled;
-    public boolean shared;
+    @Schema(allowableValues = { "OFF", "EVERYONE", "USERS",
+            "ADMINISTRATORS" }, description = "who can use the tools of the server")
+    public String access;
     public boolean alwaysConfirm;
     public String clientId;
     public boolean tokenSet;

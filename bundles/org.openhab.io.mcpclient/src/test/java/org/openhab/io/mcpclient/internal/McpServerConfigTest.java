@@ -19,6 +19,8 @@ import java.net.URI;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.Gson;
+
 /**
  * Tests for {@link McpServerConfig}.
  *
@@ -29,11 +31,21 @@ public class McpServerConfigTest {
 
     @Test
     public void toStringHidesTheSecrets() {
-        String text = new McpServerConfig("search", URI.create("http://localhost/mcp"), true, false, false,
-                "token-secret", "client", "client-secret").toString();
+        String text = new McpServerConfig("search", URI.create("http://localhost/mcp"), true, false, "token-secret",
+                "client", "client-secret").toString();
 
         assertFalse(text.contains("secret"), text);
         assertTrue(text.contains("search"));
         assertTrue(text.contains("client"));
+    }
+
+    @Test
+    public void loadsAStoredServerWithTheOldSharedField() {
+        McpServerConfig config = new Gson().fromJson("""
+                {"id":"search","url":"http://localhost/mcp","enabled":true,"shared":true,"alwaysConfirm":true}""",
+                McpServerConfig.class);
+
+        assertEquals(new McpServerConfig("search", URI.create("http://localhost/mcp"), true, true, null, null, null),
+                config);
     }
 }

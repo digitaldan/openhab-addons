@@ -41,6 +41,9 @@ import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolGroup;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolProvider;
 import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
@@ -70,13 +73,14 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      * An MCP server with the state of its connection.
      *
      * @param config the configuration
+     * @param access who may use its tools
      * @param status the status of the connection
      * @param statusMessage a short reason for the status, or {@code null}
      * @param toolCount the number of tools the server provides
      * @param loggedIn whether there are OAuth tokens for the server
      */
-    public record ServerInfo(McpServerConfig config, McpServerStatus status, @Nullable String statusMessage,
-            int toolCount, boolean loggedIn) {
+    public record ServerInfo(McpServerConfig config, ToolAccess access, McpServerStatus status,
+            @Nullable String statusMessage, int toolCount, boolean loggedIn) {
     }
 
     /**
@@ -84,7 +88,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      *
      * @param url the URL of the server
      * @param enabled whether to connect to the server
-     * @param shared whether every user may use its tools, or only administrators with full access
+     * @param access who may use its tools: {@code null} gives a new server the default access and keeps the one of an
+     *            existing server unless the scheme, host or port of the URL changes
      * @param alwaysConfirm whether every call of its tools must be confirmed
      * @param clientId the OAuth client id, or {@code null} to find one
      * @param token the access token: {@code null} keeps the stored one unless the scheme, host or port of the URL
@@ -92,7 +97,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      * @param clientSecret the OAuth client secret: {@code null} keeps the stored one unless the scheme, host or port
      *            of the URL or the client id changes, an empty string removes it
      */
-    public record ServerUpdate(String url, boolean enabled, boolean shared, boolean alwaysConfirm,
+    public record ServerUpdate(String url, boolean enabled, @Nullable ToolAccess access, boolean alwaysConfirm,
             @Nullable String clientId, @Nullable String token, @Nullable String clientSecret) {
 
         @Override
@@ -121,6 +126,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     private final ExecutorService httpExecutor = ThreadPoolManager.getPool(THREAD_POOL_NAME + "-http");
     private final Storage<McpServerConfig> servers;
     private final McpOAuth oauth;
+    private final ToolGroupRegistry groupRegistry;
+    private final McpToolGroupProvider groupProvider;
     private final Duration pingInterval;
     private final Duration retryDelay;
     private final Duration refreshInterval;
@@ -132,18 +139,22 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
 
     @Activate
     public McpClientService(@Reference StorageService storageService, @Reference OAuthFactory oauthFactory,
-            @Reference HttpClientFactory httpClientFactory, Map<String, Object> config) {
-        this(storageService, oauthFactory, httpClientFactory.getCommonHttpClient(), Clock.systemUTC(), PING_INTERVAL,
-                RETRY_DELAY, REFRESH_INTERVAL);
+            @Reference HttpClientFactory httpClientFactory, @Reference ToolGroupRegistry groupRegistry,
+            @Reference McpToolGroupProvider groupProvider, Map<String, Object> config) {
+        this(storageService, oauthFactory, httpClientFactory.getCommonHttpClient(), groupRegistry, groupProvider,
+                Clock.systemUTC(), PING_INTERVAL, RETRY_DELAY, REFRESH_INTERVAL);
         activate(config);
     }
 
-    McpClientService(StorageService storageService, OAuthFactory oauthFactory, HttpClient httpClient, Clock clock,
-            Duration pingInterval, Duration retryDelay, Duration refreshInterval) {
+    McpClientService(StorageService storageService, OAuthFactory oauthFactory, HttpClient httpClient,
+            ToolGroupRegistry groupRegistry, McpToolGroupProvider groupProvider, Clock clock, Duration pingInterval,
+            Duration retryDelay, Duration refreshInterval) {
         ClassLoader classLoader = McpClientService.class.getClassLoader();
         this.servers = storageService.getStorage(SERVER_STORAGE, classLoader);
         this.oauth = new McpOAuth(oauthFactory, new McpOAuthDiscovery(httpClient),
                 storageService.getStorage(OAUTH_STORAGE, classLoader), clock);
+        this.groupRegistry = groupRegistry;
+        this.groupProvider = groupProvider;
         this.pingInterval = pingInterval;
         this.retryDelay = retryDelay;
         this.refreshInterval = refreshInterval;
@@ -171,6 +182,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
             removeTools(connection.getId());
         });
         connections.clear();
+        groupProvider.clear();
         oauth.dispose();
     }
 
@@ -205,16 +217,25 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      * OAuth tokens of the server. The stored access token and client secret are only sent to the scheme, host and port
      * they were entered for, and the client secret only with its client id and to the authorization server of its
      * first login. Entering the client secret again lets the next login send it to another authorization server.
+     * <p>
+     * With another scheme, host or port, the server also goes back to the default access if the update has none. Nobody
+     * can use its tools if that was the case before.
      *
      * @param id the server id
      * @param update the server settings
      * @return the server
      * @throws IllegalArgumentException if the id or the URL is not valid
+     * @throws IllegalStateException if the access could not be stored; nothing is changed then
      */
     public synchronized ServerInfo putServer(String id, ServerUpdate update) {
         if (!SERVER_ID.matcher(id).matches()) {
             throw new IllegalArgumentException(
                     "The id may only contain letters, digits, _ and -, and at most 64 characters.");
+        }
+        // The access is stored in a configuration, and its keys are not case-sensitive.
+        if (servers.getKeys().stream().anyMatch(key -> !key.equals(id) && key.equalsIgnoreCase(id))) {
+            throw new IllegalArgumentException(
+                    "There is already a server whose id only differs in upper and lower case.");
         }
         URI url = parseUrl(update.url());
         McpServerConfig old = servers.get(id);
@@ -224,17 +245,30 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         String oldClientSecret = old != null && sameOrigin && Objects.equals(old.clientId(), clientId)
                 ? old.clientSecret()
                 : null;
-        McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.shared(), update.alwaysConfirm(),
+        McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.alwaysConfirm(),
                 secret(update.token(), oldToken), clientId, secret(update.clientSecret(), oldClientSecret));
-        if (old != null && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
-            // Closed before the tokens are removed, as closing still uses them.
+        if (old != null && !old.equals(config)) {
+            // Closed before the access changes, as the new one is not meant for the old settings, and before the tokens
+            // are removed, as closing still uses them.
             stop(id);
-            oauth.forget(id);
-        } else if (update.clientSecret() != null) {
-            oauth.forgetClientSecretIssuer(id);
         }
-        servers.put(id, config);
-        apply(id);
+        try {
+            ToolGroup group = groupProvider.createGroup(id);
+            ToolAccess access = update.access();
+            if (access != null || old == null || (!sameOrigin && groupRegistry.getAccess(group) != ToolAccess.OFF)) {
+                groupRegistry.setAccess(group, access);
+            }
+            if (old != null
+                    && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
+                oauth.forget(id);
+            } else if (update.clientSecret() != null) {
+                oauth.forgetClientSecretIssuer(id);
+            }
+            servers.put(id, config);
+        } finally {
+            // If the access could not be stored, this connects again with the old settings.
+            apply(id);
+        }
         return info(config);
     }
 
@@ -243,13 +277,16 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      *
      * @param id the server id
      * @return {@code true} if there was a server with this id
+     * @throws IllegalStateException if the server is removed but its access could not be
      */
     public synchronized boolean removeServer(String id) {
         if (servers.remove(id) == null) {
             return false;
         }
         stop(id);
+        groupProvider.remove(id);
         oauth.forget(id);
+        groupRegistry.setAccess(groupProvider.createGroup(id), null);
         return true;
     }
 
@@ -376,6 +413,9 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
             stop(connection);
             connection = null;
         }
+        if (config != null) {
+            groupProvider.add(id);
+        }
         if (connection == null && config != null && config.enabled()) {
             start(config);
         }
@@ -420,8 +460,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         McpServerConnection.Status status = !config.enabled() || connection == null
                 ? new McpServerConnection.Status(McpServerStatus.DISABLED, null)
                 : connection.getStatus();
-        return new ServerInfo(config, status.status(), status.message(), toolsOf(config.id()).size(),
-                oauth.isLoggedIn(config.id()));
+        return new ServerInfo(config, groupRegistry.getAccess(groupProvider.createGroup(config.id())), status.status(),
+                status.message(), toolsOf(config.id()).size(), oauth.isLoggedIn(config.id()));
     }
 
     private void removeTools(String serverId) {

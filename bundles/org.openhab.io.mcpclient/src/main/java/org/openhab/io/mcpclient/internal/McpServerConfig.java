@@ -25,22 +25,21 @@ import org.eclipse.jdt.annotation.Nullable;
  * @param id the server id, used in the UIDs and tags of its tools
  * @param url the URL of the Streamable HTTP endpoint of the server
  * @param enabled whether the client connects to the server
- * @param shared whether every user may use the tools of the server, or only administrators with full access
  * @param alwaysConfirm whether all tools of the server are treated as risky, whatever the server says about them
  * @param token the bearer token sent to the server, or {@code null} to send none or to log in with OAuth
  * @param clientId the OAuth client id to log in with, or {@code null} to find one
  * @param clientSecret the secret of the OAuth client id, or {@code null} if it has none
  */
 @NonNullByDefault
-record McpServerConfig(String id, URI url, boolean enabled, boolean shared, boolean alwaysConfirm,
-        @Nullable String token, @Nullable String clientId, @Nullable String clientSecret) {
+record McpServerConfig(String id, URI url, boolean enabled, boolean alwaysConfirm, @Nullable String token,
+        @Nullable String clientId, @Nullable String clientSecret) {
 
     /**
      * Returns a string without the token and the client secret, so that they never end up in a log.
      */
     @Override
     public String toString() {
-        return "McpServerConfig[id=" + id + ", url=" + url + ", enabled=" + enabled + ", shared=" + shared
-                + ", alwaysConfirm=" + alwaysConfirm + ", clientId=" + clientId + "]";
+        return "McpServerConfig[id=" + id + ", url=" + url + ", enabled=" + enabled + ", alwaysConfirm=" + alwaysConfirm
+                + ", clientId=" + clientId + "]";
     }
 }

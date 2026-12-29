@@ -46,9 +46,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openhab.core.auth.Role;
 import org.openhab.core.auth.client.oauth2.OAuthFactory;
 import org.openhab.core.auth.oauth2client.internal.InMemoryOAuthFactory;
 import org.openhab.core.common.registry.ProviderChangeListener;
+import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaTest;
@@ -59,7 +61,12 @@ import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroup;
+import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolPermissions.Decision;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.tool.internal.AnonymousAccess;
+import org.openhab.core.tool.internal.ToolPermissionsImpl;
 import org.openhab.io.mcpclient.internal.McpClientService.ServerInfo;
 import org.openhab.io.mcpclient.internal.McpClientService.ServerUpdate;
 
@@ -102,6 +109,8 @@ public class McpClientServiceTest extends JavaTest {
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private final AtomicInteger getRequests = new AtomicInteger();
     private final StorageService storageService = new VolatileStorageService();
+    private final McpToolGroupProvider groupProvider = new McpToolGroupProvider(mock(TranslationProvider.class));
+    private final TestToolGroupRegistry groupRegistry = new TestToolGroupRegistry(groupProvider);
     private final FakeAuthorizationServer authorizationServer = new FakeAuthorizationServer(this::baseUrl);
 
     private @NonNullByDefault({}) Server jetty;
@@ -194,7 +203,7 @@ public class McpClientServiceTest extends JavaTest {
         Tool echo = tool("mcp:search:echo");
         assertEquals(ToolEffect.READ, echo.getEffect());
         assertEquals(Set.of("external", "mcp:search"), echo.getTags());
-        assertEquals(ToolAccess.FULL, echo.getAccess());
+        assertEquals("mcp.search", echo.getGroup());
         assertEquals("hello", echo.call(Map.of("text", "hello"), CONTEXT));
         Tool fail = tool("mcp:search:fail");
         assertEquals(ToolEffect.RISKY, fail.getEffect());
@@ -210,16 +219,16 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void appliesTheServerOptions() {
-        put("search", new ServerUpdate(url(), true, true, false, null, null, null));
-        put("other", new ServerUpdate(url(), true, false, true, null, null, null));
+        put("search", new ServerUpdate(url(), true, ToolAccess.EVERYONE, false, null, null, null));
+        put("other", new ServerUpdate(url(), true, null, true, null, null, null));
 
         waitForAssert(() -> assertEquals(4, uids().size()));
         Tool search = tool("mcp:search:echo");
-        assertEquals(ToolAccess.LIMITED, search.getAccess());
         assertEquals(ToolEffect.READ, search.getEffect());
+        assertEquals(ToolAccess.EVERYONE, info("search").access());
         Tool other = tool("mcp:other:echo");
-        assertEquals(ToolAccess.FULL, other.getAccess());
         assertEquals(ToolEffect.RISKY, other.getEffect());
+        assertEquals(ToolAccess.ADMINISTRATORS, info("other").access());
     }
 
     @Test
@@ -228,6 +237,174 @@ public class McpClientServiceTest extends JavaTest {
         assertThrows(IllegalArgumentException.class, () -> put("search", update("ftp://127.0.0.1/mcp", true)));
         assertThrows(IllegalArgumentException.class, () -> put("search", update("not a url", true)));
         assertEquals(List.of(), service.getServers());
+        assertEquals(Set.of(), groups());
+        assertEquals(Map.of(), groupRegistry.stored());
+    }
+
+    @Test
+    public void refusesAnIdThatOnlyDiffersInCase() {
+        put("Search", new ServerUpdate(url(), false, ToolAccess.OFF, false, null, null, null));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> put("search", new ServerUpdate(url(), false, ToolAccess.EVERYONE, false, null, null, null)));
+
+        assertEquals(ToolAccess.OFF, info("Search").access());
+        assertEquals(Map.of("mcp.Search", "OFF"), groupRegistry.stored());
+    }
+
+    @Test
+    public void providesAGroupForEachServer() {
+        ProviderChangeListener<ToolGroup> listener = addGroupListener();
+        put("disabled", update(url(), false));
+        put("failing", update(url("missing") + "/missing", true));
+
+        assertEquals(Set.of("mcp.disabled", "mcp.failing"), groups());
+        verify(listener).added(eq(groupProvider), argThat(group -> "mcp.disabled".equals(group.getUID())));
+        verify(listener).added(eq(groupProvider), argThat(group -> "mcp.failing".equals(group.getUID())));
+
+        put("disabled", new ServerUpdate(url() + "?changed", false, ToolAccess.USERS, false, null, null, null));
+        verifyNoMoreInteractions(listener);
+
+        assertTrue(service.removeServer("disabled"));
+        assertEquals(Set.of("mcp.failing"), groups());
+        verify(listener).removed(eq(groupProvider), argThat(group -> "mcp.disabled".equals(group.getUID())));
+
+        service.deactivate();
+        assertEquals(Set.of(), groups());
+        verify(listener).removed(eq(groupProvider), argThat(group -> "mcp.failing".equals(group.getUID())));
+
+        service = createService();
+        assertEquals(Set.of("mcp.failing"), groups());
+    }
+
+    @Test
+    public void keepsTheAccessUnlessTheUpdateHasOne() {
+        put("search", update(url(), true));
+        assertEquals(ToolAccess.ADMINISTRATORS, info("search").access());
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        ProviderChangeListener<Tool> listener = addListener();
+
+        put("search", update(url(), true, ToolAccess.USERS));
+        assertEquals(ToolAccess.USERS, info("search").access());
+        // Only the access changed, so the server stays connected.
+        verifyNoInteractions(listener);
+
+        put("search", update(url() + "?changed", false));
+        assertEquals(ToolAccess.USERS, info("search").access());
+
+        service.deactivate();
+        service = createService();
+        assertEquals(ToolAccess.USERS, info("search").access());
+    }
+
+    @Test
+    public void theAccessDecidesWhoCanUseTheTools() {
+        ToolPermissions permissions = new ToolPermissionsImpl(new AnonymousAccess(Map.of()), groupRegistry);
+        ToolCaller administrator = new ToolCaller(ToolSource.MODEL, "admin", Set.of(Role.ADMIN), null);
+        ToolCaller user = new ToolCaller(ToolSource.MODEL, "user", Set.of(Role.USER), null);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        Tool echo = tool("mcp:search:echo");
+        assertEquals(Decision.ALLOW, permissions.check(echo, administrator));
+        assertEquals(Decision.CONFIRM, permissions.check(tool("mcp:search:fail"), administrator));
+        assertEquals(Decision.DENY, permissions.check(echo, user));
+
+        put("search", update(url(), true, ToolAccess.USERS));
+        assertEquals(Decision.ALLOW, permissions.check(echo, user));
+
+        service.removeServer("search");
+        assertEquals(Decision.DENY, permissions.check(echo, administrator));
+    }
+
+    @Test
+    public void usesTheAccessOfTheRegistry() {
+        put("search", update(url(), false));
+
+        groupRegistry.setAccess(groupProvider.createGroup("search"), ToolAccess.OFF);
+
+        assertEquals(ToolAccess.OFF, info("search").access());
+    }
+
+    @Test
+    public void removesTheAccessWithTheServer() {
+        put("search", update(url(), true, ToolAccess.EVERYONE));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        groupRegistry.onSetAccess = access -> assertEquals(Set.of(), uids());
+
+        service.removeServer("search");
+
+        assertEquals(Map.of(), groupRegistry.stored());
+        put("search", update(url(), false));
+        assertEquals(ToolAccess.ADMINISTRATORS, info("search").access());
+    }
+
+    @Test
+    public void aNewServerDoesNotGetALeftoverAccess() {
+        groupRegistry.setAccess(groupProvider.createGroup("search"), ToolAccess.EVERYONE);
+        List<ToolAccess> accessWhenAdded = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> accessWhenAdded.add(info("search").access())).when(addListener()).added(any(), any());
+        ProviderChangeListener<ToolGroup> groupListener = addGroupListener();
+        doAnswer(invocation -> accessWhenAdded.add(groupRegistry.getAccess(invocation.getArgument(1, ToolGroup.class))))
+                .when(groupListener).added(any(), any());
+
+        put("search", update(url(), true));
+
+        waitForAssert(() -> assertEquals(3, accessWhenAdded.size()));
+        assertEquals(Set.of(ToolAccess.ADMINISTRATORS), Set.copyOf(accessWhenAdded));
+    }
+
+    @Test
+    public void anotherOriginGoesBackToTheDefaultAccess() {
+        put("search", update("https://a.example.com/mcp", false, ToolAccess.EVERYONE));
+        put("search", update("https://a.example.com/other", false));
+        assertEquals(ToolAccess.EVERYONE, info("search").access());
+
+        put("search", update("https://b.example.com/mcp", false));
+        assertEquals(ToolAccess.ADMINISTRATORS, info("search").access());
+
+        put("search", update("https://c.example.com/mcp", false, ToolAccess.USERS));
+        assertEquals(ToolAccess.USERS, info("search").access());
+
+        // The default would let administrators use the tools again.
+        put("search", update("https://c.example.com/mcp", false, ToolAccess.OFF));
+        put("search", update("https://d.example.com/mcp", false));
+        assertEquals(ToolAccess.OFF, info("search").access());
+    }
+
+    @Test
+    public void theOldToolsDoNotGetTheNewAccess() {
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        AtomicInteger calls = new AtomicInteger();
+        groupRegistry.onSetAccess = access -> {
+            calls.incrementAndGet();
+            assertEquals(Set.of(), uids());
+        };
+
+        put("search", new ServerUpdate(url(), true, ToolAccess.EVERYONE, true, null, null, null));
+
+        assertEquals(1, calls.get());
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        assertEquals(ToolEffect.RISKY, tool("mcp:search:echo").getEffect());
+    }
+
+    @Test
+    public void changesNothingIfTheAccessCannotBeStored() {
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        groupRegistry.onSetAccess = access -> {
+            throw new IllegalStateException();
+        };
+
+        assertThrows(IllegalStateException.class,
+                () -> put("search", update("https://b.example.com/mcp", true, ToolAccess.EVERYONE)));
+        assertThrows(IllegalStateException.class, () -> put("other", update(url(), true)));
+
+        assertEquals(URI.create(url()), info("search").config().url());
+        assertEquals(ToolAccess.ADMINISTRATORS, info("search").access());
+        waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
+        assertNull(service.getServer("other"));
+        assertEquals(Set.of("mcp.search"), groups());
     }
 
     @Test
@@ -297,14 +474,14 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void reconnectsWhenTheTokenChanges() {
-        put("search", new ServerUpdate(url(), true, false, false, null, "first", null));
+        put("search", new ServerUpdate(url(), true, null, false, null, "first", null));
         waitForAssert(() -> assertEquals(2, uids().size()));
         assertTrue(authorizations().contains("Bearer first"));
         assertTrue(info("search").config().token() != null);
 
         ProviderChangeListener<Tool> listener = addListener();
         requests.clear();
-        put("search", new ServerUpdate(url(), true, false, false, null, "second", null));
+        put("search", new ServerUpdate(url(), true, null, false, null, "second", null));
 
         verify(listener, times(2)).removed(eq(service), any());
         waitForAssert(() -> assertEquals(2, uids().size()));
@@ -313,13 +490,13 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void keepsTheTokenUnlessItIsRemoved() throws ToolException {
-        put("search", new ServerUpdate(url(), true, false, false, null, "first", null));
+        put("search", new ServerUpdate(url(), true, null, false, null, "first", null));
         waitForAssert(() -> assertEquals(2, uids().size()));
 
-        put("search", new ServerUpdate(url(), true, true, false, null, null, null));
+        put("search", new ServerUpdate(url(), true, null, false, null, null, null));
         assertEquals("first", info("search").config().token());
 
-        put("search", new ServerUpdate(url(), true, true, false, null, "", null));
+        put("search", new ServerUpdate(url(), true, null, false, null, "", null));
         assertNull(info("search").config().token());
         waitForAssert(() -> assertEquals(2, uids().size()));
         requests.clear();
@@ -329,7 +506,7 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void keepsTheSecretsOnlyForTheSameOriginAndClient() {
-        put("search", new ServerUpdate("https://a.example.com/mcp", false, false, false, "id", "token", "secret"));
+        put("search", new ServerUpdate("https://a.example.com/mcp", false, null, false, "id", "token", "secret"));
 
         put("search", update("HTTPS://A.example.com:443/other", "id", null, null));
         assertEquals("token", info("search").config().token());
@@ -341,7 +518,7 @@ public class McpClientServiceTest extends JavaTest {
 
         for (String url : List.of("https://b.example.com/mcp", "http://a.example.com/mcp",
                 "https://a.example.com:8443/mcp")) {
-            put("search", new ServerUpdate("https://a.example.com/mcp", false, false, false, "id", "token", "secret"));
+            put("search", new ServerUpdate("https://a.example.com/mcp", false, null, false, "id", "token", "secret"));
             put("search", update(url, "id", null, null));
             assertNull(info("search").config().token());
             assertNull(info("search").config().clientSecret());
@@ -354,9 +531,9 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void sendsEachTokenOnlyToItsServer() {
-        put("a", new ServerUpdate(url("a"), true, false, false, null, "first", null));
-        put("b", new ServerUpdate(url("b"), true, false, false, null, "second", null));
-        put("c", new ServerUpdate(url("c"), true, false, false, null, null, null));
+        put("a", new ServerUpdate(url("a"), true, null, false, null, "first", null));
+        put("b", new ServerUpdate(url("b"), true, null, false, null, "second", null));
+        put("c", new ServerUpdate(url("c"), true, null, false, null, null, null));
 
         waitForAssert(() -> assertEquals(6, uids().size()));
         Map<String, Set<String>> authorizationsByPath = requests.stream().collect(
@@ -368,7 +545,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void reportsARefusedToken() {
         acceptedAuthorization = "Bearer good"::equals;
-        put("search", new ServerUpdate(url(), true, false, false, null, "bad", null));
+        put("search", new ServerUpdate(url(), true, null, false, null, "bad", null));
 
         waitForAssert(() -> assertEquals(McpServerStatus.ERROR, info("search").status()));
         assertTrue(Objects.requireNonNull(info("search").statusMessage()).contains("refused the access token"));
@@ -396,7 +573,7 @@ public class McpClientServiceTest extends JavaTest {
     public void ignoresToolsOfAConnectionThatIsNotCurrent() {
         put("search", update(url(), true));
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
-        McpServerConfig config = new McpServerConfig("search", URI.create(url()), true, false, false, null, null, null);
+        McpServerConfig config = new McpServerConfig("search", URI.create(url()), true, false, null, null, null);
         McpServerConnection disposed = new McpServerConnection(config, null, service,
                 mock(ScheduledExecutorService.class), Runnable::run, Duration.ofMinutes(1), Duration.ofSeconds(1),
                 Duration.ofSeconds(1));
@@ -556,7 +733,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void usesTheEnteredClientId() throws Exception {
         acceptTokensFrom(1);
-        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        put("search", new ServerUpdate(url(), true, null, false, "my-client", null, "my-secret"));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
 
         Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
@@ -573,7 +750,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void sendsTheClientSecretOnlyToTheAuthorizationServerOfItsFirstLogin() throws Exception {
         acceptTokensFrom(1);
-        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        put("search", new ServerUpdate(url(), true, null, false, "my-client", null, "my-secret"));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
         finishLogin(query(service.startLogin("search", CALLBACK_URL)));
         String firstIssuer = authorizationServer.issuer();
@@ -588,7 +765,7 @@ public class McpClientServiceTest extends JavaTest {
         assertFalse(message.contains("my-secret"), message);
         // Neither a logout nor saving the server without its secret changes that.
         service.logout("search");
-        put("search", new ServerUpdate(url(), true, true, false, "my-client", null, null));
+        put("search", new ServerUpdate(url(), true, null, false, "my-client", null, null));
         assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
         assertEquals(1, authorizationServer.tokenRequests.size());
 
@@ -602,15 +779,15 @@ public class McpClientServiceTest extends JavaTest {
     public void sendsTheClientSecretToAnotherAuthorizationServerOnceTheUserAllowsIt(boolean secretEntered)
             throws Exception {
         acceptTokensFrom(1);
-        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        put("search", new ServerUpdate(url(), true, null, false, "my-client", null, "my-secret"));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
         finishLogin(query(service.startLogin("search", CALLBACK_URL)));
         authorizationServer.issuerPath = "/other";
         assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
 
         // Either the secret is entered again, or the URL changes and the secret is kept for the same host.
-        put("search", new ServerUpdate(secretEntered ? url() : url() + "?changed", true, false, false, "my-client",
-                null, secretEntered ? "my-secret" : null));
+        put("search", new ServerUpdate(secretEntered ? url() : url() + "?changed", true, null, false, "my-client", null,
+                secretEntered ? "my-secret" : null));
         finishLogin(query(service.startLogin("search", CALLBACK_URL)));
 
         assertEquals("my-secret", authorizationServer.tokenRequests.getLast().parameters().get("client_secret"));
@@ -622,7 +799,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void usesAClientIdWithoutSecretWithAnotherAuthorizationServer() throws Exception {
         acceptTokensFrom(1);
-        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, null));
+        put("search", new ServerUpdate(url(), true, null, false, "my-client", null, null));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
         finishLogin(query(service.startLogin("search", CALLBACK_URL)));
         authorizationServer.issuerPath = "/other";
@@ -820,8 +997,9 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     private McpClientService createService() {
-        McpClientService service = new McpClientService(storageService, oauthFactory, httpClient, Clock.systemUTC(),
-                Duration.ofMillis(200), Duration.ofMillis(100), Duration.ofMillis(100));
+        McpClientService service = new McpClientService(storageService, oauthFactory, httpClient, groupRegistry,
+                groupProvider, Clock.systemUTC(), Duration.ofMillis(200), Duration.ofMillis(100),
+                Duration.ofMillis(100));
         service.activate(Map.of());
         return service;
     }
@@ -831,12 +1009,16 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     private static ServerUpdate update(String url, boolean enabled) {
-        return new ServerUpdate(url, enabled, false, false, null, null, null);
+        return update(url, enabled, null);
+    }
+
+    private static ServerUpdate update(String url, boolean enabled, @Nullable ToolAccess access) {
+        return new ServerUpdate(url, enabled, access, false, null, null, null);
     }
 
     private static ServerUpdate update(String url, String clientId, @Nullable String token,
             @Nullable String clientSecret) {
-        return new ServerUpdate(url, false, false, false, clientId, token, clientSecret);
+        return new ServerUpdate(url, false, null, false, clientId, token, clientSecret);
     }
 
     private ServerInfo info(String id) {
@@ -908,6 +1090,17 @@ public class McpClientServiceTest extends JavaTest {
     private ProviderChangeListener<Tool> addListener() {
         ProviderChangeListener<Tool> listener = mock(ProviderChangeListener.class);
         service.addProviderChangeListener(listener);
+        return listener;
+    }
+
+    private Set<String> groups() {
+        return groupRegistry.stream().map(ToolGroup::getUID).collect(Collectors.toSet());
+    }
+
+    @SuppressWarnings("unchecked")
+    private ProviderChangeListener<ToolGroup> addGroupListener() {
+        ProviderChangeListener<ToolGroup> listener = mock(ProviderChangeListener.class);
+        groupProvider.addProviderChangeListener(listener);
         return listener;
     }
 

@@ -287,8 +287,8 @@ public class McpOAuthTest {
     }
 
     private Map<String, String> startLogin(@Nullable String challenge) throws McpLoginException {
-        McpServerConfig config = new McpServerConfig(SERVER_ID, URI.create(baseUrl() + "/mcp"), true, false, false,
-                null, null, null);
+        McpServerConfig config = new McpServerConfig(SERVER_ID, URI.create(baseUrl() + "/mcp"), true, false, null, null,
+                null);
         Map<String, String> query = new HashMap<>();
         for (String parameter : URI.create(oauth.startLogin(config, CALLBACK_URL, challenge)).getRawQuery()
                 .split("&")) {
