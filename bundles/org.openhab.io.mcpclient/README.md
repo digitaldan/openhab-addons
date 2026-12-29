@@ -8,12 +8,12 @@ To let assistants outside of openHAB use openHAB itself, install the [MCP Server
 ## Installation
 
 Install the **Model Context Protocol (MCP) Client** add-on in openHAB under **Settings → Add-on Store → System Integrations**.
-**Settings → MCP Servers** is available in Main UI once the add-on is installed.
+**Settings → AI Tools** in Main UI then has a section for MCP servers.
 
 ## Adding a Server
 
 Only administrators can manage servers.
-Open **Settings → MCP Servers** in Main UI, add a server and enter its address, for example `https://mcp.example.org/mcp`.
+Open **Settings → AI Tools** in Main UI, select **Add MCP server** and enter its address, for example `https://mcp.example.org/mcp`.
 The server has to support the Streamable HTTP transport.
 
 openHAB can connect to a server in three ways:
@@ -32,7 +32,7 @@ openHAB uses the first of these that applies:
 ## Who Can Use the Tools
 
 Only administrators can use the tools of a new server.
-You can change this on the page of the server or under **Settings → AI Tool Permissions**: nobody, everyone, users who are logged in, or only administrators.
+You can change this on the page of the server or in the list of servers: nobody, everyone, users who are logged in, or only administrators.
 
 The text a server sends, such as the descriptions and results of its tools, is passed to the language model.
 Only add servers you trust.
