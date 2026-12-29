@@ -47,4 +47,17 @@
 		<bundle start-level="80">mvn:org.openhab.addons.bundles/org.openhab.binding.modbus.sungrow/${project.version}</bundle>
 		<bundle start-level="80">mvn:org.openhab.addons.bundles/org.openhab.binding.modbus.sunspec/${project.version}</bundle>
 	</feature>
+	<!-- libraries shared by several add-ons -->
+	<feature name="openhab.tp-mcp" description="Model Context Protocol (MCP) Java SDK" version="${project.version}">
+		<capability>openhab.tp;feature=mcp;version=${mcp.sdk.version}</capability>
+		<feature dependency="true">openhab.tp-jackson</feature>
+		<!-- The dependencies of mcp-core and mcp-json-jackson3, check them when updating mcp.sdk.version -->
+		<bundle dependency="true">mvn:org.reactivestreams/reactive-streams/1.0.4</bundle>
+		<bundle dependency="true">mvn:org.jspecify/jspecify/1.0.1</bundle>
+		<bundle dependency="true">mvn:io.projectreactor/reactor-core/${reactor.core.version}</bundle>
+		<bundle dependency="true">mvn:com.ethlo.time/itu/1.14.0</bundle>
+		<bundle dependency="true">mvn:com.networknt/json-schema-validator/3.0.8</bundle>
+		<bundle dependency="true">mvn:io.modelcontextprotocol.sdk/mcp-core/${mcp.sdk.version}</bundle>
+		<bundle dependency="true">mvn:io.modelcontextprotocol.sdk/mcp-json-jackson3/${mcp.sdk.version}</bundle>
+	</feature>
 </features>
