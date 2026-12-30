@@ -20,6 +20,8 @@ import static org.openhab.binding.gemini.internal.GeminiBindingConstants.DEFAULT
 import static org.openhab.binding.gemini.internal.GeminiBindingConstants.DEFAULT_THINKING_LEVEL;
 import static org.openhab.binding.gemini.internal.GeminiBindingConstants.DEFAULT_TOP_P;
 
+import java.util.Locale;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
@@ -39,5 +41,5 @@ public class GeminiConfiguration {
     public double topP = DEFAULT_TOP_P;
     public int maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS;
     public int maxModelTurns = DEFAULT_MAX_MODEL_TURNS;
-    public String thinkingLevel = DEFAULT_THINKING_LEVEL.name().toLowerCase();
+    public String thinkingLevel = DEFAULT_THINKING_LEVEL.name().toLowerCase(Locale.ROOT);
 }

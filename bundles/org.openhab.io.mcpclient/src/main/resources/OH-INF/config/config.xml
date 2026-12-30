@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+	https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<config-description uri="io:mcpclient">
+		<parameter name="clientDocument" type="boolean">
+			<label>Use openHAB's Client Document</label>
+			<description>Log in to MCP servers that accept it with openHAB's client document on openHAB Cloud. No openHAB Cloud
+				account is needed: the login only returns through openHAB Cloud to the address you started it from. When this is
+				off,
+				or a server does not accept the document, openHAB registers itself with the server or uses the client id entered
+				for
+				the server.</description>
+			<default>true</default>
+		</parameter>
+		<parameter name="cloudUrl" type="text">
+			<context>url</context>
+			<label>openHAB Cloud Address</label>
+			<description>The address at which openHAB Cloud serves openHAB's client document. Change it only if you run your own
+				openHAB Cloud.</description>
+			<default>https://mcp-client.myopenhab.org</default>
+			<advanced>true</advanced>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>

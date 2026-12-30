@@ -37,6 +37,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.BaseThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,18 +54,25 @@ public class ChatGPTHandler extends BaseThingHandler {
 
     private final HttpClient httpClient;
     private final TranslationProvider translationProvider;
+    private final ToolLoop toolLoop;
     private @Nullable ChatGPTConfiguration config;
-    private @Nullable ChatGPTApiClient apiClient;
+    private volatile @Nullable ChatGPTApiClient apiClient;
     private List<String> models = List.of();
 
-    public ChatGPTHandler(Thing thing, HttpClient httpClient, TranslationProvider translationProvider) {
+    public ChatGPTHandler(Thing thing, HttpClient httpClient, TranslationProvider translationProvider,
+            ToolLoop toolLoop) {
         super(thing);
         this.httpClient = httpClient;
         this.translationProvider = translationProvider;
+        this.toolLoop = toolLoop;
     }
 
     public TranslationProvider getTranslationProvider() {
         return translationProvider;
+    }
+
+    public ToolLoop getToolLoop() {
+        return toolLoop;
     }
 
     public @Nullable ChatGPTApiClient getApiClient() {
@@ -186,6 +194,9 @@ public class ChatGPTHandler extends BaseThingHandler {
 
     @Override
     public void initialize() {
+        // an invalid configuration must not leave the client of the previous one in use
+        apiClient = null;
+
         final ChatGPTConfiguration c = getConfigAs(ChatGPTConfiguration.class);
         this.config = c;
 
@@ -231,6 +242,12 @@ public class ChatGPTHandler extends BaseThingHandler {
                 logger.debug("Fetching models failed: {}", e.getMessage(), e);
             }
         });
+    }
+
+    @Override
+    public void dispose() {
+        apiClient = null;
+        super.dispose();
     }
 
     /**

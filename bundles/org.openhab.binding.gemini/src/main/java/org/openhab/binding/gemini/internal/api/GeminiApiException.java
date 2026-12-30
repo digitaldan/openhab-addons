@@ -21,17 +21,68 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * with the Google Gemini API.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Add the reason of the failure
  */
 @NonNullByDefault
 public class GeminiApiException extends Exception {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    public GeminiApiException(String message) {
-        super(message);
+    /**
+     * The reason of a failure.
+     */
+    public enum Reason {
+        /** The API could not be reached or did not answer in time. */
+        UNREACHABLE,
+        /** The service failed or is overloaded. */
+        UNAVAILABLE,
+        /** The API key was rejected. */
+        AUTHENTICATION,
+        /** The rate limit or the quota was exceeded. */
+        RATE_LIMITED,
+        /** The model was not found. */
+        MODEL_NOT_FOUND,
+        /** The model does not support thinking levels. */
+        THINKING_NOT_SUPPORTED,
+        /** The model does not support the requested thinking level. */
+        THINKING_LEVEL_NOT_SUPPORTED,
+        /** The request could not be created. */
+        INVALID_REQUEST,
+        /** The API rejected the request for another reason. */
+        REJECTED,
+        /** The answer of the API could not be read. */
+        INVALID_RESPONSE
     }
 
-    public GeminiApiException(String message, Throwable cause) {
+    private final Reason reason;
+    private final int httpStatus;
+
+    public GeminiApiException(Reason reason, String message) {
+        this(reason, 0, message);
+    }
+
+    public GeminiApiException(Reason reason, int httpStatus, String message) {
+        super(message);
+        this.reason = reason;
+        this.httpStatus = httpStatus;
+    }
+
+    public GeminiApiException(Reason reason, String message, Throwable cause) {
         super(message, cause);
+        this.reason = reason;
+        this.httpStatus = 0;
+    }
+
+    public Reason getReason() {
+        return reason;
+    }
+
+    /**
+     * Returns the HTTP status of the failed response.
+     *
+     * @return the HTTP status, or 0 if no response was received
+     */
+    public int getHttpStatus() {
+        return httpStatus;
     }
 }

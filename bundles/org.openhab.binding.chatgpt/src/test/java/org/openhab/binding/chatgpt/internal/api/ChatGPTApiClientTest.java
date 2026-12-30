@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -46,17 +47,41 @@ import org.openhab.binding.chatgpt.internal.api.dto.ChatResponse;
  * Unit tests for {@link ChatGPTApiClient}.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Tests for parsed error responses
  */
 @NonNullByDefault
 public class ChatGPTApiClientTest {
 
-    private static final String UNRECOGNIZED_REASONING_EFFORT_RESPONSE = """
+    private static final String UNKNOWN_REASONING_EFFORT_RESPONSE = """
+            {
+              "error" : {
+                "message" : "Unknown parameter: 'reasoning_effort'.",
+                "type" : "invalid_request_error",
+                "param" : "reasoning_effort",
+                "code" : "unknown_parameter"
+              }
+            }
+            """;
+
+    // Azure OpenAI does not name the rejected parameter
+    private static final String UNRECOGNIZED_ARGUMENT_RESPONSE = """
             {
               "error" : {
                 "message" : "Unrecognized request argument supplied: reasoning_effort",
                 "type" : "invalid_request_error",
                 "param" : null,
                 "code" : null
+              }
+            }
+            """;
+
+    private static final String UNSUPPORTED_REASONING_EFFORT_VALUE_RESPONSE = """
+            {
+              "error" : {
+                "message" : "Unsupported value: 'reasoning_effort' does not support 'none' with this model.",
+                "type" : "invalid_request_error",
+                "param" : "reasoning_effort",
+                "code" : "unsupported_value"
               }
             }
             """;
@@ -108,7 +133,7 @@ public class ChatGPTApiClientTest {
         when(request.body(any())).thenReturn(request);
 
         when(response400.getStatus()).thenReturn(HttpStatus.BAD_REQUEST_400);
-        when(response400.getContentAsString()).thenReturn(UNRECOGNIZED_REASONING_EFFORT_RESPONSE);
+        when(response400.getContentAsString()).thenReturn(UNKNOWN_REASONING_EFFORT_RESPONSE);
 
         when(response200.getStatus()).thenReturn(HttpStatus.OK_200);
         when(response200.getContentAsString()).thenReturn(SUCCESS_RESPONSE);
@@ -127,17 +152,38 @@ public class ChatGPTApiClientTest {
         assertEquals("Hello! How can I help you today?",
                 response.getChoices().getFirst().getChatMessage().getContent());
 
-        ArgumentCaptor<Request.Content> contentCaptor = ArgumentCaptor.forClass(Request.Content.class);
-        verify(request, times(2)).body(contentCaptor.capture());
+        List<String> payloads = capturePayloads(2);
+        assertTrue(payloads.get(0).contains("\"reasoning_effort\":\"medium\""));
+        assertFalse(payloads.get(1).contains("reasoning_effort"));
+    }
 
-        List<Request.Content> capturedProviders = contentCaptor.getAllValues();
-        assertEquals(2, capturedProviders.size());
+    @Test
+    public void testRetryWithoutReasoningEffortWhenErrorNamesNoParameter() throws Exception {
+        when(response400.getContentAsString()).thenReturn(UNRECOGNIZED_ARGUMENT_RESPONSE);
+        when(request.send()).thenReturn(response400, response200, response200);
 
-        String firstPayload = extractPayload(capturedProviders.get(0));
-        String secondPayload = extractPayload(capturedProviders.get(1));
+        client.sendPrompt("gpt-4o-mini", "Hello", null, null, null, null, "medium", 10);
+        client.sendPrompt("gpt-4o-mini", "Hello again", null, null, null, null, "medium", 10);
 
-        assertTrue(firstPayload.contains("\"reasoning_effort\":\"medium\""));
-        assertFalse(secondPayload.contains("reasoning_effort"));
+        List<String> payloads = capturePayloads(3);
+        assertTrue(payloads.get(0).contains("\"reasoning_effort\":\"medium\""));
+        assertFalse(payloads.get(1).contains("reasoning_effort"));
+        // the successful retry is cached
+        assertFalse(payloads.get(2).contains("reasoning_effort"));
+    }
+
+    @Test
+    public void testFailedRetryIsNotCached() throws Exception {
+        when(response400.getContentAsString()).thenReturn(UNRECOGNIZED_ARGUMENT_RESPONSE);
+        when(request.send()).thenReturn(response400, response400, response200);
+
+        assertThrows(ChatGPTApiException.class,
+                () -> client.sendPrompt("gpt-4o-mini", "Hello", null, null, null, null, "medium", 10));
+        client.sendPrompt("gpt-4o-mini", "Hello again", null, null, null, null, "medium", 10);
+
+        List<String> payloads = capturePayloads(3);
+        assertFalse(payloads.get(1).contains("reasoning_effort"));
+        assertTrue(payloads.get(2).contains("\"reasoning_effort\":\"medium\""));
     }
 
     @Test
@@ -169,6 +215,32 @@ public class ChatGPTApiClientTest {
     }
 
     @Test
+    public void testNoRetryWhenRequestHadNoReasoningEffort() throws Exception {
+        ContentResponse unrecognized400 = mock(ContentResponse.class);
+        when(unrecognized400.getStatus()).thenReturn(HttpStatus.BAD_REQUEST_400);
+        when(unrecognized400.getContentAsString()).thenReturn(UNRECOGNIZED_ARGUMENT_RESPONSE);
+        when(request.send()).thenReturn(response400, response200, unrecognized400);
+
+        client.sendPrompt("gpt-4o-mini", "Hello", null, null, null, null, "medium", 10);
+        assertThrows(ChatGPTApiException.class,
+                () -> client.sendPrompt("gpt-4o-mini", "Hello again", null, null, null, null, "medium", 10));
+
+        verify(request, times(3)).send();
+        assertFalse(capturePayloads(3).get(2).contains("reasoning_effort"));
+    }
+
+    @Test
+    public void testNoRetryForUnsupportedReasoningEffortValue() throws Exception {
+        when(response400.getContentAsString()).thenReturn(UNSUPPORTED_REASONING_EFFORT_VALUE_RESPONSE);
+        when(request.send()).thenReturn(response400);
+
+        assertThrows(ChatGPTApiException.class,
+                () -> client.sendPrompt("gpt-5", "Hello", null, null, null, null, "none", 10));
+
+        verify(request, times(1)).send();
+    }
+
+    @Test
     public void testRetryWithoutReasoningEffortIfOnlySupportedByOtherModels() throws Exception {
         when(response400.getContentAsString()).thenReturn(REASONING_EFFORT_ONLY_SUPPORTED_BY_RESPONSE);
         when(request.send()).thenReturn(response400, response200);
@@ -181,13 +253,10 @@ public class ChatGPTApiClientTest {
         // The model is cached, so the next request must succeed without another retry
         client.sendPrompt("system", "Hello again", null, null, null, null, "none", 10);
 
-        ArgumentCaptor<Request.Content> contentCaptor = ArgumentCaptor.forClass(Request.Content.class);
-        verify(request, times(3)).body(contentCaptor.capture());
-
-        List<Request.Content> capturedProviders = contentCaptor.getAllValues();
-        assertTrue(extractPayload(capturedProviders.get(0)).contains("\"reasoning_effort\":\"none\""));
-        assertFalse(extractPayload(capturedProviders.get(1)).contains("reasoning_effort"));
-        assertFalse(extractPayload(capturedProviders.get(2)).contains("reasoning_effort"));
+        List<String> payloads = capturePayloads(3);
+        assertTrue(payloads.get(0).contains("\"reasoning_effort\":\"none\""));
+        assertFalse(payloads.get(1).contains("reasoning_effort"));
+        assertFalse(payloads.get(2).contains("reasoning_effort"));
     }
 
     @Test
@@ -196,11 +265,8 @@ public class ChatGPTApiClientTest {
 
         client.sendPrompt("gpt-4o-mini", "Hello", null, null, null, null, "medium", 10);
 
-        ArgumentCaptor<Request.Content> contentCaptor = ArgumentCaptor.forClass(Request.Content.class);
-        verify(request, times(2)).body(contentCaptor.capture());
-
-        for (Request.Content content : contentCaptor.getAllValues()) {
-            assertTrue(extractPayload(content).contains("\"stream\":false"));
+        for (String payload : capturePayloads(2)) {
+            assertTrue(payload.contains("\"stream\":false"));
         }
     }
 
@@ -211,8 +277,10 @@ public class ChatGPTApiClientTest {
         when(other400Response.getContentAsString()).thenReturn("""
                 {
                   "error": {
-                    "message": "Invalid model specified",
-                    "type": "invalid_request_error"
+                    "message": "Invalid 'messages[0].content': string too long.",
+                    "type": "invalid_request_error",
+                    "param": "messages[0].content",
+                    "code": "string_above_max_length"
                   }
                 }
                 """);
@@ -220,10 +288,10 @@ public class ChatGPTApiClientTest {
         when(request.send()).thenReturn(other400Response);
 
         ChatGPTApiException e = assertThrows(ChatGPTApiException.class, () -> {
-            client.sendPrompt("invalid-model", "Hello", null, null, null, null, "medium", 10);
+            client.sendPrompt("gpt-4o-mini", "Hello", null, null, null, null, "medium", 10);
         });
 
-        assertTrue(String.valueOf(e.getMessage()).endsWith(": Invalid model specified"));
+        assertTrue(String.valueOf(e.getMessage()).endsWith(": Invalid 'messages[0].content': string too long."));
         verify(request, times(1)).send();
     }
 
@@ -241,6 +309,16 @@ public class ChatGPTApiClientTest {
             });
             assertEquals("ChatGPT API request failed with HTTP 502 Bad Gateway", e.getMessage());
         }
+    }
+
+    private List<String> capturePayloads(int count) throws IOException {
+        ArgumentCaptor<Request.Content> contentCaptor = ArgumentCaptor.forClass(Request.Content.class);
+        verify(request, times(count)).body(contentCaptor.capture());
+        List<String> payloads = new ArrayList<>();
+        for (Request.Content content : contentCaptor.getAllValues()) {
+            payloads.add(extractPayload(content));
+        }
+        return payloads;
     }
 
     private String extractPayload(Request.Content content) throws IOException {

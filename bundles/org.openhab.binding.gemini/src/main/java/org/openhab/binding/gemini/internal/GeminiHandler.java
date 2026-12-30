@@ -33,6 +33,7 @@ import org.openhab.binding.gemini.internal.api.dto.request.GeminiThinkingLevel;
 import org.openhab.binding.gemini.internal.api.dto.response.GeminiModel;
 import org.openhab.binding.gemini.internal.api.dto.response.GeminiResponse;
 import org.openhab.binding.gemini.internal.hli.GeminiHLIService;
+import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Channel;
@@ -43,6 +44,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.BaseThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,20 +53,34 @@ import org.slf4j.LoggerFactory;
  * sent to one of the channels.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Provide the tool loop, release the client on dispose, localize the status
  */
 @NonNullByDefault
 public class GeminiHandler extends BaseThingHandler {
     private final Logger logger = LoggerFactory.getLogger(GeminiHandler.class);
 
     private final HttpClient httpClient;
-    private @Nullable GeminiConfiguration config;
-    private @Nullable GeminiApiClient apiClient;
-    private List<GeminiModel> models = List.of();
+    private final ToolLoop toolLoop;
+    private final TranslationProvider i18nProvider;
+    private volatile @Nullable GeminiConfiguration config;
+    private volatile @Nullable GeminiApiClient apiClient;
+    private volatile List<GeminiModel> models = List.of();
     private @Nullable ScheduledFuture<?> initFuture;
 
-    public GeminiHandler(Thing thing, HttpClientFactory httpClientFactory) {
+    public GeminiHandler(Thing thing, HttpClientFactory httpClientFactory, ToolLoop toolLoop,
+            TranslationProvider i18nProvider) {
         super(thing);
         this.httpClient = httpClientFactory.getCommonHttpClient();
+        this.toolLoop = toolLoop;
+        this.i18nProvider = i18nProvider;
+    }
+
+    public ToolLoop getToolLoop() {
+        return toolLoop;
+    }
+
+    public TranslationProvider getTranslationProvider() {
+        return i18nProvider;
     }
 
     public @Nullable GeminiConfiguration getGeminiConfiguration() {
@@ -137,9 +153,8 @@ public class GeminiHandler extends BaseThingHandler {
                     processChatResponse(channelUID, response);
                     updateStatus(ThingStatus.ONLINE);
                 } catch (GeminiApiException e) {
-                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
-                            "Could not connect to Gemini API: " + e.getMessage());
-                    logger.debug("Request to Gemini failed: {}", e.getMessage(), e);
+                    logger.debug("Request to Gemini failed: {}", e.getMessage());
+                    reportFailure(e);
                 }
             }
         }
@@ -160,7 +175,17 @@ public class GeminiHandler extends BaseThingHandler {
         if (msg != null) {
             updateState(channelUID, new StringType(msg));
         } else {
-            logger.warn("Didn't receive any chat response candidates from Gemini - this is unexpected.");
+            logger.debug("Gemini returned no text, e.g. because the answer was blocked");
+        }
+    }
+
+    private void reportFailure(GeminiApiException e) {
+        switch (e.getReason()) {
+            case AUTHENTICATION ->
+                updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.api-key-rejected");
+            case UNREACHABLE, UNAVAILABLE ->
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.communication-error");
+            default -> updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.request-failed");
         }
     }
 
@@ -224,7 +249,8 @@ public class GeminiHandler extends BaseThingHandler {
                     updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.communication-error");
                 }
             } catch (GeminiApiException e) {
-                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+                logger.debug("Fetching the Gemini models failed: {}", e.getMessage());
+                reportFailure(e);
             }
         }, 0, TimeUnit.MILLISECONDS);
     }
@@ -236,6 +262,9 @@ public class GeminiHandler extends BaseThingHandler {
             future.cancel(true);
             this.initFuture = null;
         }
+        apiClient = null;
+        config = null;
+        models = List.of();
         super.dispose();
     }
 

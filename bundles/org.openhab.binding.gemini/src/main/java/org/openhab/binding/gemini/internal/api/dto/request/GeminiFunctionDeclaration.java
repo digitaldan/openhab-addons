@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.gemini.internal.api.dto.request;
 
+import java.util.Map;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 
@@ -26,5 +28,5 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 @JsonIgnoreProperties(ignoreUnknown = true)
 @NonNullByDefault
 public record GeminiFunctionDeclaration(@Nullable String name, @Nullable String description,
-        @Nullable GeminiSchema parameters) {
+        @Nullable Map<String, Object> parametersJsonSchema) {
 }

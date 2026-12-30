@@ -25,6 +25,7 @@ import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerFactory;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -42,12 +43,14 @@ public class ChatGPTHandlerFactory extends BaseThingHandlerFactory {
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES_UIDS = Set.of(THING_TYPE_ACCOUNT);
     private final HttpClientFactory httpClientFactory;
     private final TranslationProvider translationProvider;
+    private final ToolLoop toolLoop;
 
     @Activate
     public ChatGPTHandlerFactory(@Reference HttpClientFactory httpClientFactory,
-            @Reference TranslationProvider translationProvider) {
+            @Reference TranslationProvider translationProvider, @Reference ToolLoop toolLoop) {
         this.httpClientFactory = httpClientFactory;
         this.translationProvider = translationProvider;
+        this.toolLoop = toolLoop;
     }
 
     @Override
@@ -60,7 +63,7 @@ public class ChatGPTHandlerFactory extends BaseThingHandlerFactory {
         ThingTypeUID thingTypeUID = thing.getThingTypeUID();
 
         if (THING_TYPE_ACCOUNT.equals(thingTypeUID)) {
-            return new ChatGPTHandler(thing, httpClientFactory.getCommonHttpClient(), translationProvider);
+            return new ChatGPTHandler(thing, httpClientFactory.getCommonHttpClient(), translationProvider, toolLoop);
         }
 
         return null;

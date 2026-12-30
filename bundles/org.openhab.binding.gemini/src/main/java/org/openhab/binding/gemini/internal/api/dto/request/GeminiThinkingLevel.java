@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.gemini.internal.api.dto.request;
 
+import java.util.Locale;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 
@@ -37,7 +39,7 @@ public enum GeminiThinkingLevel {
             return THINKING_LEVEL_UNSPECIFIED;
         }
         try {
-            return valueOf(value.toUpperCase());
+            return valueOf(value.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             return null;
         }

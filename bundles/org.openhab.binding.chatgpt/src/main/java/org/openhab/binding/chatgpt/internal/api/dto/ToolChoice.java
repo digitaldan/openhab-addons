@@ -17,7 +17,6 @@ package org.openhab.binding.chatgpt.internal.api.dto;
  */
 public enum ToolChoice {
 
-    NONE("none"),
     AUTO("auto");
 
     private final String value;

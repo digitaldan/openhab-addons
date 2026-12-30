@@ -142,7 +142,7 @@ public class GeminiActions implements ThingActions {
             if (text != null) {
                 return text;
             }
-            logger.warn("Didn't receive any chat response candidates from Gemini - this is unexpected.");
+            logger.debug("Gemini returned no text, e.g. because the answer was blocked");
         } catch (GeminiApiException e) {
             logger.debug("Request to Gemini via action failed: {}", e.getMessage(), e);
         }
