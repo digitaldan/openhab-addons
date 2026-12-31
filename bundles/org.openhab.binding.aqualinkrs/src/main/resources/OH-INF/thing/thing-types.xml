@@ -1,0 +1,554 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="aqualinkrs"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<!-- Aqualink RS Panel Bridge -->
+	<bridge-type id="panel">
+		<label>Aqualink RS Panel</label>
+		<description>Jandy/Zodiac Aqualink RS pool and spa control panel, connected over a serial port or serial-over-tcp
+			connection.</description>
+		<semantic-equipment-tag>NetworkAppliance</semantic-equipment-tag>
+
+		<channel-groups>
+			<channel-group id="pool" typeId="pool"/>
+			<channel-group id="spa" typeId="spa"/>
+			<channel-group id="heaters" typeId="heaters"/>
+			<channel-group id="aux1" typeId="aux">
+				<label>Auxiliary 1</label>
+			</channel-group>
+			<channel-group id="aux2" typeId="aux">
+				<label>Auxiliary 2</label>
+			</channel-group>
+			<channel-group id="aux3" typeId="aux">
+				<label>Auxiliary 3</label>
+			</channel-group>
+			<channel-group id="aux4" typeId="aux">
+				<label>Auxiliary 4</label>
+			</channel-group>
+			<channel-group id="aux5" typeId="aux">
+				<label>Auxiliary 5</label>
+			</channel-group>
+			<channel-group id="aux6" typeId="aux">
+				<label>Auxiliary 6</label>
+			</channel-group>
+			<channel-group id="aux7" typeId="aux">
+				<label>Auxiliary 7</label>
+			</channel-group>
+			<channel-group id="auxB1" typeId="aux">
+				<label>Auxiliary B 1</label>
+			</channel-group>
+			<channel-group id="auxB2" typeId="aux">
+				<label>Auxiliary B 2</label>
+			</channel-group>
+			<channel-group id="auxB3" typeId="aux">
+				<label>Auxiliary B 3</label>
+			</channel-group>
+			<channel-group id="auxB4" typeId="aux">
+				<label>Auxiliary B 4</label>
+			</channel-group>
+			<channel-group id="auxB5" typeId="aux">
+				<label>Auxiliary B 5</label>
+			</channel-group>
+			<channel-group id="auxB6" typeId="aux">
+				<label>Auxiliary B 6</label>
+			</channel-group>
+			<channel-group id="auxB7" typeId="aux">
+				<label>Auxiliary B 7</label>
+			</channel-group>
+			<channel-group id="auxB8" typeId="aux">
+				<label>Auxiliary B 8</label>
+			</channel-group>
+			<channel-group id="swg" typeId="swg"/>
+			<channel-group id="pump1" typeId="pump">
+				<label>Pump 1</label>
+			</channel-group>
+			<channel-group id="pump2" typeId="pump">
+				<label>Pump 2</label>
+			</channel-group>
+			<channel-group id="pump3" typeId="pump">
+				<label>Pump 3</label>
+			</channel-group>
+			<channel-group id="pump4" typeId="pump">
+				<label>Pump 4</label>
+			</channel-group>
+			<channel-group id="light1" typeId="light">
+				<label>Light 1</label>
+			</channel-group>
+			<channel-group id="light2" typeId="light">
+				<label>Light 2</label>
+			</channel-group>
+			<channel-group id="light3" typeId="light">
+				<label>Light 3</label>
+			</channel-group>
+			<channel-group id="light4" typeId="light">
+				<label>Light 4</label>
+			</channel-group>
+			<channel-group id="scene1" typeId="scene">
+				<label>Scene 1</label>
+			</channel-group>
+			<channel-group id="scene2" typeId="scene">
+				<label>Scene 2</label>
+			</channel-group>
+			<channel-group id="scene3" typeId="scene">
+				<label>Scene 3</label>
+			</channel-group>
+			<channel-group id="scene4" typeId="scene">
+				<label>Scene 4</label>
+			</channel-group>
+			<channel-group id="scene5" typeId="scene">
+				<label>Scene 5</label>
+			</channel-group>
+			<channel-group id="scene6" typeId="scene">
+				<label>Scene 6</label>
+			</channel-group>
+			<channel-group id="chem" typeId="chem"/>
+			<channel-group id="temps" typeId="temps"/>
+			<channel-group id="system" typeId="system"/>
+		</channel-groups>
+
+		<config-description>
+			<parameter name="connection" type="text" required="true">
+				<label>Connection</label>
+				<description>The connection to the Aqualink RS panel. Use a local serial device path (e.g. /dev/ttyUSB0) or a
+					serial-over-tcp URL (e.g. tcp://host:port).</description>
+			</parameter>
+			<parameter name="controlInterface" type="text">
+				<label>Control Interface</label>
+				<description>The interface to emulate on the bus. Auto emulates an All Button keypad, which can switch circuits and
+					set setpoints, chlorinator output and the clock. iAqualink Touch can also run scenes and set light colors, but only
+					works if the panel polls it. OneTouch and PDA are read-only.</description>
+				<default>auto</default>
+				<options>
+					<option value="auto">Auto</option>
+					<option value="allbutton">All Button</option>
+					<option value="onetouch">OneTouch</option>
+					<option value="iaqtouch">iAqualink Touch</option>
+					<option value="pda">PDA</option>
+				</options>
+			</parameter>
+			<parameter name="tempUnit" type="text">
+				<label>Temperature Unit</label>
+				<description>The temperature unit reported by the panel.</description>
+				<default>F</default>
+				<options>
+					<option value="C">Celsius</option>
+					<option value="F">Fahrenheit</option>
+				</options>
+			</parameter>
+			<parameter name="deviceId" type="text">
+				<advanced>true</advanced>
+				<label>Device ID</label>
+				<description>Optional hex address to emulate. It must not be used by another device. All Button uses 0x08-0x0b
+					(default 0x0a) and iAqualink Touch uses 0x30-0x33 (default 0x31).</description>
+			</parameter>
+			<parameter name="readChlorinator" type="boolean">
+				<advanced>true</advanced>
+				<label>Read Chlorinator</label>
+				<description>Read salt water generator (chlorinator) data from the panel.</description>
+				<default>true</default>
+			</parameter>
+			<parameter name="readPumps" type="boolean">
+				<advanced>true</advanced>
+				<label>Read Pumps</label>
+				<description>Read variable speed pump data from the panel.</description>
+				<default>true</default>
+			</parameter>
+			<parameter name="readHeaters" type="boolean">
+				<advanced>true</advanced>
+				<label>Read Heaters</label>
+				<description>Read heater data from the panel.</description>
+				<default>true</default>
+			</parameter>
+			<parameter name="readChemistry" type="boolean">
+				<advanced>true</advanced>
+				<label>Read Chemistry</label>
+				<description>Read chemistry (pH/ORP) data from the panel.</description>
+				<default>true</default>
+			</parameter>
+			<parameter name="readLights" type="boolean">
+				<advanced>true</advanced>
+				<label>Read Lights</label>
+				<description>Read light data from the panel.</description>
+				<default>true</default>
+			</parameter>
+			<parameter name="frameDelay" type="integer" unit="ms" min="0">
+				<advanced>true</advanced>
+				<label>Frame Delay</label>
+				<description>Delay in milliseconds before replying to a poll on the RS bus.</description>
+				<default>0</default>
+			</parameter>
+			<parameter name="enableIaqualink" type="boolean">
+				<advanced>true</advanced>
+				<label>Enable iAqualink Requests</label>
+				<description>Only for the iAqualink Touch interface on a panel without an iAqualink gateway. Requests the status a
+					gateway would normally request. Do not enable this if you have a gateway, because it will knock the gateway
+					offline.</description>
+				<default>false</default>
+			</parameter>
+		</config-description>
+	</bridge-type>
+
+	<!-- Channel Group Types -->
+	<channel-group-type id="pool">
+		<label>Pool</label>
+		<channels>
+			<channel id="power" typeId="power"/>
+			<channel id="temperature" typeId="temperature"/>
+			<channel id="setpoint" typeId="setpoint"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="spa">
+		<label>Spa</label>
+		<channels>
+			<channel id="power" typeId="power"/>
+			<channel id="temperature" typeId="temperature"/>
+			<channel id="setpoint" typeId="setpoint"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="heaters">
+		<label>Heaters</label>
+		<channels>
+			<channel id="poolHeater" typeId="heaterSwitch">
+				<label>Pool Heater</label>
+			</channel>
+			<channel id="spaHeater" typeId="heaterSwitch">
+				<label>Spa Heater</label>
+			</channel>
+			<channel id="solarHeater" typeId="heaterStatus">
+				<label>Solar Heater</label>
+			</channel>
+			<channel id="error" typeId="error"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="aux">
+		<label>Auxiliary</label>
+		<channels>
+			<channel id="power" typeId="power"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="swg">
+		<label>Salt Water Generator</label>
+		<channels>
+			<channel id="enabled" typeId="enabled"/>
+			<channel id="percent" typeId="percent"/>
+			<channel id="salt" typeId="salt"/>
+			<channel id="status" typeId="status"/>
+			<channel id="boost" typeId="boost"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="pump">
+		<label>Pump</label>
+		<channels>
+			<channel id="rpm" typeId="rpm"/>
+			<channel id="gpm" typeId="gpm"/>
+			<channel id="watts" typeId="watts"/>
+			<channel id="status" typeId="status"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="light">
+		<label>Light</label>
+		<channels>
+			<channel id="power" typeId="power"/>
+			<channel id="mode" typeId="mode"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="scene">
+		<label>Scene</label>
+		<description>A OneTouch macro/scene: switch it on to run the macro.</description>
+		<channels>
+			<channel id="power" typeId="power"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="chem">
+		<label>Chemistry</label>
+		<channels>
+			<channel id="ph" typeId="ph"/>
+			<channel id="orp" typeId="orp"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="temps">
+		<label>Temperatures</label>
+		<channels>
+			<channel id="air" typeId="airTemperature"/>
+			<channel id="freezeSetpoint" typeId="freezeSetpoint"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="system">
+		<label>System</label>
+		<channels>
+			<channel id="connection" typeId="connection"/>
+			<channel id="panelModel" typeId="panelModel"/>
+			<channel id="serviceMode" typeId="serviceMode"/>
+			<channel id="lastMessage" typeId="lastMessage"/>
+			<channel id="battery" typeId="battery"/>
+			<channel id="syncTime" typeId="syncTime"/>
+		</channels>
+	</channel-group-type>
+
+	<!-- Channel Types -->
+	<channel-type id="power">
+		<item-type>Switch</item-type>
+		<label>Power</label>
+		<description>Turns the device on or off.</description>
+		<category>Switch</category>
+		<tags>
+			<tag>Switch</tag>
+			<tag>Power</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="temperature">
+		<item-type>Number:Temperature</item-type>
+		<label>Temperature</label>
+		<description>The current water temperature.</description>
+		<category>Temperature</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Temperature</tag>
+		</tags>
+		<state readOnly="true" pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="setpoint">
+		<item-type>Number:Temperature</item-type>
+		<label>Setpoint</label>
+		<description>The target water temperature.</description>
+		<category>Temperature</category>
+		<tags>
+			<tag>Setpoint</tag>
+			<tag>Temperature</tag>
+		</tags>
+		<state pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="airTemperature">
+		<item-type>Number:Temperature</item-type>
+		<label>Air Temperature</label>
+		<description>The current air temperature.</description>
+		<category>Temperature</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Temperature</tag>
+		</tags>
+		<state readOnly="true" pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="heaterSwitch">
+		<item-type>Switch</item-type>
+		<label>Heater</label>
+		<description>Turns the heater on or off.</description>
+		<category>Heating</category>
+		<tags>
+			<tag>Switch</tag>
+			<tag>Heating</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="heaterStatus">
+		<item-type>Switch</item-type>
+		<label>Heater Status</label>
+		<description>Whether the heater is on.</description>
+		<category>Heating</category>
+		<tags>
+			<tag>Status</tag>
+			<tag>Heating</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="freezeSetpoint">
+		<item-type>Number:Temperature</item-type>
+		<label>Freeze Setpoint</label>
+		<description>The air temperature at which freeze protection starts.</description>
+		<category>Temperature</category>
+		<tags>
+			<tag>Setpoint</tag>
+			<tag>Temperature</tag>
+		</tags>
+		<state readOnly="true" pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="error">
+		<item-type>String</item-type>
+		<label>Heater Error</label>
+		<description>The current heater error message.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+
+	<channel-type id="enabled">
+		<item-type>Switch</item-type>
+		<label>Enabled</label>
+		<description>Enables or disables the salt water generator.</description>
+		<category>Switch</category>
+		<tags>
+			<tag>Switch</tag>
+			<tag>Power</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="percent">
+		<item-type>Dimmer</item-type>
+		<label>Output</label>
+		<description>The salt water generator output percentage, in steps of 5.</description>
+		<tags>
+			<tag>Control</tag>
+			<tag>Level</tag>
+		</tags>
+		<state min="0" max="100" step="5" pattern="%d %%"/>
+	</channel-type>
+
+	<channel-type id="salt">
+		<item-type>Number:Dimensionless</item-type>
+		<label>Salt Level</label>
+		<description>The measured salt level in parts per million.</description>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="status">
+		<item-type>String</item-type>
+		<label>Status</label>
+		<description>The current status.</description>
+		<tags>
+			<tag>Status</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="boost">
+		<item-type>Switch</item-type>
+		<label>Boost</label>
+		<description>Enables salt water generator boost mode.</description>
+		<category>Switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="rpm">
+		<item-type>Number</item-type>
+		<label>RPM</label>
+		<description>The current pump speed in revolutions per minute.</description>
+		<state readOnly="true" pattern="%d rpm"/>
+	</channel-type>
+
+	<channel-type id="gpm">
+		<item-type>Number</item-type>
+		<label>GPM</label>
+		<description>The current pump flow in gallons per minute.</description>
+		<state readOnly="true" pattern="%d gpm"/>
+	</channel-type>
+
+	<channel-type id="watts">
+		<item-type>Number:Power</item-type>
+		<label>Power Consumption</label>
+		<description>The current pump power consumption.</description>
+		<category>Energy</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Power</tag>
+		</tags>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="mode">
+		<item-type>String</item-type>
+		<label>Mode</label>
+		<description>The light color or show mode. Set the light family below to populate this channel's selectable
+			colors/shows; the family cannot be detected automatically over the RS bus.</description>
+		<state readOnly="false"/>
+		<config-description>
+			<parameter name="lightFamily" type="text">
+				<label>Light Family</label>
+				<description>The make/type of this color light, which determines its available color and show modes. The RS
+					bus does
+					not report this, so it must be selected to match the physical light.</description>
+				<options>
+					<option value="JANDY_COLOR">Jandy Color</option>
+					<option value="JANDY_LED">Jandy LED WaterColors</option>
+					<option value="JANDY_INFINITE">Jandy Infinite</option>
+					<option value="SAM_SAL">Pentair SAm/SAL</option>
+					<option value="INTELLIBRITE">Pentair IntelliBrite</option>
+					<option value="COLOR_LOGIC">Hayward Color Logic</option>
+					<option value="HAYWARD_UNIVERSAL">Hayward Universal ColorLogic</option>
+				</options>
+				<limitToOptions>true</limitToOptions>
+			</parameter>
+		</config-description>
+	</channel-type>
+
+	<channel-type id="ph">
+		<item-type>Number</item-type>
+		<label>pH</label>
+		<description>The measured pH level.</description>
+		<state readOnly="true" pattern="%.1f"/>
+	</channel-type>
+
+	<channel-type id="orp">
+		<item-type>Number</item-type>
+		<label>ORP</label>
+		<description>The measured oxidation reduction potential in millivolts.</description>
+		<state readOnly="true" pattern="%d mV"/>
+	</channel-type>
+
+	<channel-type id="connection">
+		<item-type>String</item-type>
+		<label>Connection</label>
+		<description>The current connection status to the panel.</description>
+		<tags>
+			<tag>Status</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="panelModel">
+		<item-type>String</item-type>
+		<label>Panel Model</label>
+		<description>The detected panel model.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="serviceMode">
+		<item-type>Switch</item-type>
+		<label>Service Mode</label>
+		<description>Indicates that the panel is in service mode.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="lastMessage">
+		<item-type>String</item-type>
+		<label>Last Message</label>
+		<description>The last status message displayed by the panel.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="battery">
+		<item-type>String</item-type>
+		<label>Battery</label>
+		<description>The panel battery status.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="syncTime">
+		<item-type>Switch</item-type>
+		<label>Sync Time</label>
+		<description>Synchronizes the panel clock with the openHAB system time.</description>
+		<category>Switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+</thing:thing-descriptions>
